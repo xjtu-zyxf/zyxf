@@ -158,14 +158,10 @@
 | 常量名 | 值 | 用途 |
 |--------|----|------|
 | `DAY_MS` | `86_400_000` | 一天毫秒数（前后端共用） |
-| `DEFAULT_WORKERS_AI_MODEL` | `'@cf/zai-org/glm-4.7-flash'` | 默认 Workers AI 模型 |
-| `MAX_QUERY_LEN` | `64` | 搜索关键词最大长度（`search.js` / `chat.js` 共用） |
-| `PATH_PENALTY` | `60` | 仅命中路径时的检索扣分（`search.js` / `chat.js` 共用） |
+| `MAX_QUERY_LEN` | `64` | 搜索关键词与 AI 搜索查询最大长度（`search.js` 使用） |
+| `PATH_PENALTY` | `60` | 仅命中路径时的检索扣分（`search.js` 使用） |
 | `MAX_PINYIN_QUERY_LEN` | `32` | 拼音展开查询上限 |
-| `MAX_MESSAGE_LEN` | `500` | AI 对话单条输入上限 |
-| `MAX_HISTORY` | `8` | AI 上下文最大条数 |
-| `MAX_TOOL_ROUNDS` | `2` | AI 工具调用最大轮次 |
-| `TOOL_RESULT_LIMIT` | `8` | AI 单次检索返回上限 |
+| `AI_SEARCH_MAX_RESULTS` | `10` | AI Search 单次检索返回的分块上限（`search.js` 使用） |
 | `MAX_UPLOAD_BYTES` | `104_857_600` (100 MB) | 单次上传体积上限 |
 | `FOLDER_BATCH_SIZE` | `50` | 递归文件夹统计分批大小 |
 | `STATS_TOP_DOWNLOADS_LIMIT` / `STATS_RECENT_LIMIT` / `STATS_TYPE_LIMIT` | `10` / `8` / `8` | 统计面板榜单与分布条数上限 |

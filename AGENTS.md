@@ -9,7 +9,7 @@
 
 ```
 zyxf/
-├── worker/                # Cloudflare Worker 后端（Hono + Static Assets + D1 + R2 + Workers AI）
+├── worker/                # Cloudflare Worker 后端（Hono + Static Assets + D1 + R2 + AI Search）
 │   ├── src/
 │   │   ├── index.js       # 入口：requestId / CORS / 安全头 / 认证中间件 / Cron 日志清理 / Static Assets 兜底
 │   │   ├── constants.js   # 前后端共享常量（DAY_MS / 搜索与 AI 限额 / 上传上限 / 缓存 TTL，前端经 @worker/constants.js 复用）
@@ -21,7 +21,7 @@ zyxf/
 │   │   ├── storage.js     # R2 预签名 PUT 与对象管理
 │   │   ├── searchMatch.js # 搜索匹配纯函数（前缀 / 子串 / 汉字缩写 / 拼音）
 │   │   ├── extPolicy.js   # 扩展名策略纯函数（前端经 vite @worker 别名复用）
-│   │   └── routes/        # auth / folders / files / search / chat / stats / sync
+│   │   └── routes/        # auth / folders / files / search（含 AI Search 检索）/ stats / sync
 │   ├── schema.sql         # D1 建表脚本
 │   ├── wrangler.toml      # Worker 绑定、Cron 与变量配置
 │   └── test/              # node:test 测试（含 openapi.test.js 路由契约校验）
@@ -47,7 +47,7 @@ zyxf/
 ### 0.2 启动方式
 
 ```bash
-# Worker 后端 → http://127.0.0.1:8787（本地模拟 D1 / R2 / Workers AI）
+# Worker 后端 → http://127.0.0.1:8787（本地模拟 D1 / R2；AI Search 绑定 remote 代理到线上实例）
 cd worker && npm install && npm run migrate:local && npm run dev
 
 # 前端 → http://localhost:5173（/api 已代理到 8787）

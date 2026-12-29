@@ -20,6 +20,9 @@
 - **R2 存储桶**：
   - 存储桶名：`zyxf`
   - 所在区域：`APAC`
+- **AI Search 实例**：
+  - 实例名：`zyxf`（`zyxf` 命名空间）
+  - Worker 绑定：`[[ai_search_namespaces]] binding = "AI_SEARCH" namespace = "zyxf" remote = true`，并通过 `[vars] AI_SEARCH_INSTANCE = "zyxf"` 指定检索实例（`remote = true` 仅用于 `wrangler dev` 本地代理到线上）
 
 ## 3. 开发与部署指令
 
@@ -30,7 +33,7 @@ npm install
 # 2. 运行单测
 npm test
 
-# 3. 本地开发调试（自动模拟本地 D1 与 R2）
+# 3. 本地开发调试（自动模拟本地 D1 与 R2；AI Search 通过 remote 绑定代理到线上实例）
 npm run dev
 
 # 4. 前端构建与部署（仅推远端后由 Cloudflare Workers Builds 自动执行）
@@ -40,7 +43,7 @@ cd ../worker && npm run deploy
 
 ## 4. 敏感 Secrets 与变量管理
 
-非敏感变量集中在 `wrangler.toml` `[vars]`（`R2_PUBLIC_BASE`、`R2_KEY_PREFIX`、`WORKERS_AI_MODEL`、`DOWNLOAD_LOG_RETENTION_DAYS`、`CORS_ORIGIN`、`JWT_EXPIRES_IN`、`GITHUB_ORG`、`GITHUB_ADMIN_TEAM`、`OAUTH_PUBLIC_ORIGIN`）。
+非敏感变量集中在 `wrangler.toml` `[vars]`（`R2_PUBLIC_BASE`、`R2_KEY_PREFIX`、`DOWNLOAD_LOG_RETENTION_DAYS`、`AI_SEARCH_INSTANCE`、`CORS_ORIGIN`、`JWT_EXPIRES_IN`、`GITHUB_ORG`、`GITHUB_ADMIN_TEAM`、`OAUTH_PUBLIC_ORIGIN`）；AI Search 通过 `[[ai_search_namespaces]]` 命名空间绑定 `AI_SEARCH`（命名空间 `zyxf`）接入，实例 ID 由 `AI_SEARCH_INSTANCE = "zyxf"` 指定。
 
 敏感密钥（R2 通过 Worker 原生 `env.BUCKET` 绑定访问，无需 S3 密钥；本地开发写入 `worker/.dev.vars`）：
 ```bash

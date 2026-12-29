@@ -3,11 +3,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const searchMock = vi.fn();
-const chatStreamMock = vi.fn();
+const aiSearchMock = vi.fn();
 vi.mock('../api.js', () => ({
   search: (...a) => searchMock(...a),
   getFileUrl: vi.fn(),
-  chatStream: (...a) => chatStreamMock(...a),
+  aiSearch: (...a) => aiSearchMock(...a),
   default: { get: vi.fn(), post: vi.fn() },
 }));
 
@@ -27,7 +27,7 @@ const input = () => screen.getByRole('textbox');
 describe('SearchBar 失败路径', () => {
   beforeEach(() => {
     searchMock.mockReset();
-    chatStreamMock.mockReset();
+    aiSearchMock.mockReset();
     localStorage.clear();
     // IMPROVE-56 审计跟进：resource store 是模块级缓存，不重置的话从第 2 个用例起测的是「陈旧缓存 + 后台刷新」而非全新挂载。
     __resetResourceStore();
@@ -95,20 +95,15 @@ describe('SearchBar · AI 搜索卡', () => {
   };
   const entry = () => screen.findByText('AI 搜索更多结果');
 
-  // 一次成功的检索：真实后端会先流式吐正文、再给 files 事件（命中条目）。
-  // 前端已经不订阅正文（onDelta 不传），所以这里用可选调用模拟「上游仍会发」。
-  const mockAiReply = () =>
-    chatStreamMock.mockImplementation(async (_messages, opts = {}) => {
-      opts.onDelta?.('推荐这份【文件1】');
-      opts.onFiles?.([AI_HIT]);
-    });
+  // 一次成功的检索：后端 AI Search 命中资料经 D1 映射后返回文件条目列表。
+  const mockAiReply = () => aiSearchMock.mockResolvedValue([AI_HIT]);
 
-  // 悬挂的流：用于观察「查找中」这一态（中止时按 BUG-61 的约定 reject）
+  // 悬挂的请求：用于观察「查找中」这一态（中止时按 BUG-61 的约定 reject）
   const mockAiPending = () =>
-    chatStreamMock.mockImplementation(
-      (_messages, { signal }) =>
+    aiSearchMock.mockImplementation(
+      (_q, { signal } = {}) =>
         new Promise((_resolve, reject) => {
-          signal.addEventListener('abort', () =>
+          signal?.addEventListener('abort', () =>
             reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
           );
         })
@@ -138,11 +133,10 @@ describe('SearchBar · AI 搜索卡', () => {
 
   test('点入口按当前关键词发起一次检索，完成后只落固定说明行与命中条目', async () => {
     searchMock.mockResolvedValue({ folders: [], files: [] });
-    let seenMessages = null;
-    chatStreamMock.mockImplementation(async (messages, opts = {}) => {
-      seenMessages = messages;
-      opts.onDelta?.('推荐这份【文件1】');
-      opts.onFiles?.([AI_HIT]);
+    let seenQuery = null;
+    aiSearchMock.mockImplementation(async (q) => {
+      seenQuery = q;
+      return [AI_HIT];
     });
     renderBar();
 
@@ -152,12 +146,10 @@ describe('SearchBar · AI 搜索卡', () => {
     expect(await screen.findByText('AI 搜索')).toBeInTheDocument();
     expect(screen.getByText('基于你的描述，你可能想找以下资料')).toBeInTheDocument();
     expect(screen.getByText('高等数学期末版.pdf')).toBeInTheDocument();
-    // LLM 的正文（markdown，且与清单重复）一律不渲染
-    expect(screen.queryByText(/推荐这份/)).toBeNull();
     // 候选框是 portal 到 body 的，泛光要按文档查
     expect(document.querySelector('.rb-ai-card')).toBeTruthy();
     expect(document.querySelector('.rb-ai-card__halo')).toBeNull(); // 完成态不再泛光
-    expect(seenMessages).toEqual([{ role: 'user', content: '高数' }]);
+    expect(seenQuery).toBe('高数');
   });
 
   test('查找中显示状态文案与流光泛光', async () => {
@@ -201,13 +193,13 @@ describe('SearchBar · AI 搜索卡', () => {
 
   test('失败时给出错误与重试按钮', async () => {
     searchMock.mockResolvedValue({ folders: [], files: [] });
-    chatStreamMock.mockRejectedValue(new Error('AI 功能未配置'));
+    aiSearchMock.mockRejectedValue(new Error('AI 搜索未配置'));
     renderBar();
 
     fireEvent.change(input(), { target: { value: '高数' } });
     fireEvent.click(await entry());
 
-    expect(await screen.findByText('AI 功能未配置')).toBeInTheDocument();
+    expect(await screen.findByText('AI 搜索未配置')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 });

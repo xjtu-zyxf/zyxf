@@ -203,8 +203,8 @@
   - **入口态**：一行 hover 高亮（与结果行同语汇，不是卡片）＝ 渐变填充的 AI 图标 `RiSearchAiLine`（19px、**透明底**，紫→粉→蓝）+ 「AI 搜索更多结果」+ 右 chevron
   - **查找中**：换成渐变描边卡片——外层 1.5px 渐变环 + 内层 `var(--surface)`，环外再叠一层 `blur(7px)` 的模糊泛光（`rb-ai-card__halo`，呼吸 + 流动），标题行「AI 搜索正在查找…」+ 转圈
   - **结果卡**：标题「AI 搜索」+ **固定说明行**「基于你的描述，你可能想找以下资料」（12.5px `--ink-2`）+ 命中条目行（`bg-inset` 圆角 9px，文件夹琥珀色图标 / 文件族别图标 + 名称 + 所属路径 + chevron，整行可点，与普通搜索结果同一条打开路径）；无命中给空态，失败给错误 + 「重试」
-  - **不渲染 LLM 正文**：正文是 markdown（本项目已不再装 markdown 渲染器），剥掉【文件N】引用后仍与下方清单内容重复，`**` 之类的记号还会直接露给用户——所以卡片只输出「固定说明 + 条目」，`useAiSearch` 连 `onDelta` 都不订阅（顺带省掉逐 token 重渲染）
-  - 关键词一变即作废回入口态；请求走 `POST /api/chat`（与后端同一套检索工具），结果取自 `files` 事件
+  - **不渲染检索分块正文**：AI Search 命中的 chunks 文本与下方资料清单重复（本项目也已不再装 markdown 渲染器）——所以卡片只输出「固定说明 + 条目」，`useAiSearch` 只消费接口返回的 `files`
+  - 关键词一变即作废回入口态；请求走 `GET /api/search/ai?q=…`（Worker 通过 `AI_SEARCH` 实例绑定调用 Cloudflare AI Search，命中分块按 R2 对象键映射回 D1 文件记录并去重），结果取自响应 `files` 字段
   - ⚠️ **三态共用同一层几何**：入口态与结果卡同为 `.rb-ai-card`（外环 + 1.5px 内缩），内层内边距逐项一致（入口按钮与卡片头部行都是 `px-3 py-2.5`），入口态只把渐变环与内层底色置空。否则点击那一下内容会整体位移——改前实测：图标右移 3.5px、下移 3.5px（盒高 35.5 → 39.5）。**改一处内边距必须两处一起改**
   - ⚠️ **泛光层外溢 2px**：`.rb-ai-card__halo` 是 `inset: -2px` 的绝对定位元素，虽不占文档流，却会把滚动容器的**可滚动区**撑大——包着卡片的容器四周必须留 ≥2px 内边距（候选框里是 `px-2 pt-2 pb-2`），否则凭空冒出滚动条、整行被压窄一个滚动条宽度（实测 10px）
   - 内层圆角恒为 **10.5px = 外层 12px − 内缩 1.5px**（同心圆弧，环的厚度在四角才均匀）
@@ -235,7 +235,7 @@
 - **右栏不再有对话卡片**：AI 能力收敛为搜索候选框顶部的一次性检索，结构与样式见上面「搜索」里的 **AI 搜索卡**
 - 一次性而非多轮：点一下用当前关键词检索，命中条目直接点开（跳转 / 预览）；关键词一变即作废回入口态
 - 随卡片一并删除的旧实现：消息气泡、输入槽与发送 / 停止按钮、清空会话、耗时计时器、像素网格 + 微光文字的「生成中」loading、`react-markdown` 渲染的 markdown 正文（`.chat-md`），以及 `chat.*` 字典段和 `.chat-prompt` / `.shimmer-label` / `pixel-on` 样式
-- 线上生产直接使用 **Cloudflare Workers AI**（`env.AI`），未绑定时接口返回 503 → 「AI 功能未配置」；已移除设置页
+- 线上生产直接使用 **Cloudflare AI Search**（`env.AI_SEARCH` 命名空间绑定 + `AI_SEARCH_INSTANCE = "zyxf"`），未绑定时接口返回 503 → 「AI 搜索未配置」；已移除设置页与旧的 Workers AI 工具调用链路
 
 ### 弹窗、通知与遮罩
 - **通用模态框 `Modal`（上传 / 新建文件夹 / 重命名 / 确认）**：全部统一复用 `components/Modal.jsx`（借鉴 BoardUI `ModalHeader` / `ModalBody` / `ModalFooter` 三段式）。容器为 `--surface` 底、14px 圆角（`rounded-panel`）、`border-line` 细边、`shadow-dialog` 阴影栈；遮罩为 `.rb-modal-backdrop`（`--modal-backdrop` + `backdrop-filter: blur(5px)`，亮暗双色自动切换）；底栏 `ModalFooter` 带 `border-t border-line` 与 `--inset` 浅托底，主次按钮统一 `ModalButton`（`primary` 反色墨黑 / `secondary` 细环白底）；输入弹窗统一 `.rb-modal-input`（聚焦 `--focus-ring`）。上传弹窗（`size="lg"`）含 BoardUI `FileUpload` 风格拖放区、周边 SVG 进度环、顶部浮动百分比徽章与并行度 3 的多文件队列，单文件进度条统一复用 `components/ProgressBar.jsx`（`translate` 合成层动画 + `0%` 不定态扫光）。

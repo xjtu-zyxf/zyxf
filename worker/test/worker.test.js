@@ -260,115 +260,108 @@ describe('Cloudflare Worker API Integration Tests', () => {
     assert.equal(body.user?.role, 'doc_admin');
   });
 
-  test('AI chat status, Workers AI binding guard, and tool-calling files event', async () => {
-    const statusOff = await app.request('/api/chat/status', {}, mockEnv);
-    assert.equal((await statusOff.json()).enabled, false);
+  test('AI Search binding guard, semantic retrieval mapping and failure handling', async () => {
+    // 未绑定 AI Search 时返回 503。
+    const unconfigured = await app.request('/api/search/ai?q=高数', {}, mockEnv);
+    assert.equal(unconfigured.status, 503);
+    assert.equal((await unconfigured.json()).error, 'AI 搜索未配置');
 
-    // 未绑定 Workers AI 时一律返回 503（不再支持客户端自带 Key）
-    const unavailable = await app.request(
-      '/api/chat',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: '高数' }],
-          llm: { apiKey: 'k', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-        }),
-      },
-      mockEnv
-    );
-    assert.equal(unavailable.status, 503);
-
-    // 服务端绑定 Workers AI 时跑一轮工具调用 + 【文件1】引用解析
-    let callNum = 0;
-    const aiEnv = {
+    let searchCalls = 0;
+    const makeAiEnv = (search) => ({
       ...mockEnv,
-      WORKERS_AI_MODEL: '@cf/zai-org/glm-4.7-flash',
-      AI: {
-        async run(model, input) {
-          callNum += 1;
-          assert.equal(model, '@cf/zai-org/glm-4.7-flash');
-          if (callNum === 1) {
-            assert.ok(Array.isArray(input.tools) && input.tools.length === 1);
-            return {
-              choices: [
-                {
-                  message: {
-                    role: 'assistant',
-                    content: null,
-                    tool_calls: [
-                      {
-                        id: 'tc_1',
-                        type: 'function',
-                        function: { name: 'search_files', arguments: '{"q":"高数"}' },
-                      },
-                    ],
-                  },
-                },
-              ],
-            };
-          }
+      DB: {
+        prepare(sql) {
+          let params = [];
           return {
-            choices: [
-              {
-                message: {
-                  role: 'assistant',
-                  content: '推荐查看【文件1】。',
-                },
-              },
-            ],
+            bind(...p) {
+              params = p;
+              return this;
+            },
+            async all() {
+              if (sql.includes('FROM folders')) {
+                return {
+                  results: [
+                    { id: 1, name: '高数', parent_id: null, created_at: 1 },
+                    { id: 2, name: '期末', parent_id: 1, created_at: 1 },
+                  ],
+                };
+              }
+              if (sql.includes('FROM files')) {
+                const rows = [
+                  { id: 10, name: '高数讲义.pdf', folder_id: 2, size: 1024, ext: 'pdf', created_at: 1, oss_key: 'zyxf/高数/高数讲义.pdf' },
+                  { id: 11, name: '线性代数.pdf', folder_id: 1, size: 2048, ext: 'pdf', created_at: 1, oss_key: 'zyxf/高数/线性代数.pdf' },
+                ];
+                return { results: rows.filter((r) => params.includes(r.oss_key)) };
+              }
+              return { results: [] };
+            },
           };
         },
       },
-    };
-
-    const statusOn = await app.request('/api/chat/status', {}, aiEnv);
-    assert.equal((await statusOn.json()).enabled, true);
-
-    const chatRes = await app.request(
-      '/api/chat',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'user', content: '找高数资料' }] }),
+      AI_SEARCH_INSTANCE: 'zyxf',
+      AI_SEARCH: {
+        get(id) {
+          assert.equal(id, 'zyxf');
+          return {
+            async search(input) {
+              searchCalls += 1;
+              return search(input);
+            },
+          };
+        },
       },
-      aiEnv
-    );
-    assert.equal(chatRes.status, 200);
-    const sseText = await chatRes.text();
-    assert.ok(sseText.includes('"type":"files"'), sseText);
-    assert.ok(sseText.includes('"name":"高数"'), sseText);
-    assert.ok(sseText.includes('"type":"done"'), sseText);
+    });
 
-    // 上游失败时应落结构化错误日志，并对客户端返回细分错误提示（#89）
+    // 空查询直接返回空结果，不调用 AI Search。
+    const emptyEnv = makeAiEnv(async () => {
+      throw new Error('should not be called');
+    });
+    const emptyRes = await app.request('/api/search/ai?q=%20%20', {}, emptyEnv);
+    assert.equal(emptyRes.status, 200);
+    assert.deepEqual(await emptyRes.json(), { files: [], total: 0 });
+    assert.equal(searchCalls, 0);
+
+    // 命中分块按文件去重、保持 AI Search 返回顺序；D1 找不到的旧键直接忽略。
+    let seenInput = null;
+    const okEnv = makeAiEnv(async (input) => {
+      seenInput = input;
+      return {
+        chunks: [
+          { id: 'c1', score: 0.9, text: '第一段', item: { key: 'zyxf/高数/高数讲义.pdf' } },
+          { id: 'c2', score: 0.8, text: '同一文件的第二块', item: { key: 'zyxf/高数/高数讲义.pdf' } },
+          { id: 'c3', score: 0.7, text: '索引里有但 D1 无记录', item: { key: 'zyxf/高数/旧文件.pdf' } },
+          { id: 'c4', score: 0.6, text: '另一份', item: { key: 'zyxf/高数/线性代数.pdf' } },
+        ],
+      };
+    });
+    const okRes = await app.request('/api/search/ai?q=极限', {}, okEnv);
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(seenInput, {
+      query: '极限',
+      ai_search_options: { retrieval: { max_num_results: 10 } },
+    });
+    const okBody = await okRes.json();
+    assert.equal(okBody.total, 2);
+    assert.deepEqual(okBody.files.map((f) => f.id), [10, 11]);
+    assert.equal(okBody.files[0].folder_path, '高数/期末');
+    assert.equal(okBody.files[1].folder_path, '高数');
+    assert.equal(okBody.files[0].type, 'file');
+    assert.equal('oss_key' in okBody.files[0], false);
+
+    // 上游失败：结构化日志 + 502 文案。
     const origConsoleError = console.error;
     const errorLogs = [];
     console.error = (line) => errorLogs.push(String(line));
     try {
-      const failAiEnv = {
-        ...mockEnv,
-        WORKERS_AI_MODEL: '@cf/test/no-tools',
-        AI: {
-          async run() {
-            throw new Error('400 Function call is not supported for this model');
-          },
-        },
-      };
-      const failRes = await app.request(
-        '/api/chat',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages: [{ role: 'user', content: '找高数资料' }] }),
-        },
-        failAiEnv
-      );
-      assert.equal(failRes.status, 200);
-      const failSse = await failRes.text();
-      assert.ok(failSse.includes('当前模型不支持工具调用'), failSse);
+      const failEnv = makeAiEnv(async () => {
+        throw new Error('upstream unavailable');
+      });
+      const failRes = await app.request('/api/search/ai?q=高数', {}, failEnv);
+      assert.equal(failRes.status, 502);
+      assert.equal((await failRes.json()).error, 'AI 搜索暂时不可用，请稍后再试');
       assert.ok(
-        errorLogs.some((l) => l.includes('"tag":"chat.ai_failed"') && l.includes('@cf/test/no-tools')),
-        `expected chat.ai_failed log, got: ${errorLogs.join('\n')}`
+        errorLogs.some((l) => l.includes('"tag":"search.ai_failed"')),
+        `expected search.ai_failed log, got: ${errorLogs.join('\n')}`
       );
     } finally {
       console.error = origConsoleError;

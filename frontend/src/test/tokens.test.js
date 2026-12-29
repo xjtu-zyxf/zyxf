@@ -167,12 +167,9 @@ describe('设计令牌门禁', () => {
     }
   });
 
-  test('后端 search.js 与 chat.js 不再重复定义 PATH_PENALTY / MAX_QUERY_LEN', () => {
+  test('后端 search.js 不再重复定义 PATH_PENALTY / MAX_QUERY_LEN', () => {
     const searchSrc = stripComments(readFileSync(join(REPO_ROOT, 'worker/src/routes/search.js'), 'utf8'));
-    const chatSrc = stripComments(readFileSync(join(REPO_ROOT, 'worker/src/routes/chat.js'), 'utf8'));
-    for (const [name, src] of [['search.js', searchSrc], ['chat.js', chatSrc]]) {
-      expect(src, `${name} 应从 constants.js 导入 PATH_PENALTY`).not.toMatch(/const\s+PATH_PENALTY\s*=/);
-      expect(src, `${name} 应从 constants.js 导入 MAX_QUERY_LEN`).not.toMatch(/const\s+MAX_QUERY_LEN\s*=/);
-    }
+    expect(searchSrc, 'search.js 应从 constants.js 导入 PATH_PENALTY').not.toMatch(/const\s+PATH_PENALTY\s*=/);
+    expect(searchSrc, 'search.js 应从 constants.js 导入 MAX_QUERY_LEN').not.toMatch(/const\s+MAX_QUERY_LEN\s*=/);
   });
 });
