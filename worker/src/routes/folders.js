@@ -88,7 +88,7 @@ async function computeFolderSizes(db, folderIds) {
   return map;
 }
 
-// 加载指定目录内容（供 GET /api/folders/:id/contents 与 Worker 首屏 SSR 共用，保证排序与 items 契约一致）
+// 加载指定目录内容（供 GET /api/folders/:id/contents 与 Worker 首屏预热共用，保证排序与 items 契约一致）
 export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw = 'asc') {
   let folder = null;
   const breadcrumbs = [];

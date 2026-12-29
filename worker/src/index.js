@@ -6,7 +6,7 @@ import { dbGet, dbRun } from './db.js';
 import { CORS_MAX_AGE_SEC, DAY_MS, DEFAULT_LOG_RETENTION_DAYS, SYNC_CRON, TREE_CACHE_TTL_SEC } from './constants.js';
 import { readEdgeJson, writeEdgeJson } from './cache.js';
 import { logError } from './logger.js';
-import { injectFolderBootIntoHtml } from './ssr.js';
+import { injectBootContentsIntoHtml } from './ssr.js';
 
 import authRoutes from './routes/auth.js';
 import folderRoutes, { loadFolderContents } from './routes/folders.js';
@@ -75,7 +75,7 @@ api.route('/admin', adminRoutes);
 
 app.route('/api', api);
 
-// 4.5 首屏目录 SSR 与数据预注入（/ 与 /folder/:id，issue #162）
+// 4.5 首屏目录数据预注入（/ 与 /folder/:id，issue #162）
 // 仅对 HTML 导航请求生效，失败或目录不存在时静默回退到原静态资源，绝不产生 500。
 async function handleSsrFolderPage(c, rawFolderId) {
   if (!c.env?.ASSETS) return c.json({ error: 'not found' }, 404);
@@ -116,7 +116,7 @@ async function handleSsrFolderPage(c, rawFolderId) {
     }
 
     const html = await assetRes.text();
-    const injected = injectFolderBootIntoHtml(html, folderId, payload);
+    const injected = injectBootContentsIntoHtml(html, folderId, payload);
     const headers = new Headers(assetRes.headers);
     headers.set('content-type', 'text/html; charset=utf-8');
     headers.set('cache-control', 'no-cache');

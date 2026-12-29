@@ -22,7 +22,7 @@ custom_domain = true
 enabled = false
 previews_enabled = true
 
-# Workers Static Assets 前端一体化托管（/ 与 /folder/* 经 Worker 注入首屏目录 SSR，静态资源仍直出）
+# Workers Static Assets 前端一体化托管（/ 与 /folder/* 经 Worker 注入首屏目录数据预热，静态资源仍直出）
 [assets]
 directory = "../frontend/dist"
 binding = "ASSETS"
