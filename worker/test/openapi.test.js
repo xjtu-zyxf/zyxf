@@ -30,7 +30,6 @@ function extractWorkerRoutes() {
     ['files', '/api/files'],
     ['stats', '/api/stats'],
     ['search', '/api/search'],
-    ['chat', '/api/chat'],
     ['sync', '/api/sync'],
     ['org', '/api/org'],
     ['admin', '/api/admin'],

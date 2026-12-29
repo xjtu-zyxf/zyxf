@@ -3,15 +3,11 @@
 
 export const DAY_MS = 86_400_000;
 
-// 检索与 AI 对话限额（routes/search.js 与 routes/chat.js 共用）
-export const DEFAULT_WORKERS_AI_MODEL = '@cf/zai-org/glm-4.7-flash';
+// 检索限额（routes/search.js）
 export const MAX_QUERY_LEN = 64;
 export const PATH_PENALTY = 60;
 export const MAX_PINYIN_QUERY_LEN = 32;
-export const MAX_MESSAGE_LEN = 500;
-export const MAX_HISTORY = 8;
-export const MAX_TOOL_ROUNDS = 2;
-export const TOOL_RESULT_LIMIT = 8;
+export const AI_SEARCH_MAX_RESULTS = 10; // AI Search 单次检索最多返回的分块数
 
 // 上传、批处理与统计榜单条数
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // Cloudflare Free/Pro 单次请求体上限 100 MB

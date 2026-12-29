@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import AiSearchCard from '../components/AiSearchCard.jsx';
 
 // 纯展示件：请求状态由 useAiSearch 提供，这里只验证「按 status 换形态」与回调接线。
-// 端到端的流式链路（真实 hook + chatStream）在 SearchBar.test.jsx 里覆盖。
+// 端到端链路（真实 hook + aiSearch）在 SearchBar.test.jsx 里覆盖。
 function renderCard(overrides = {}, props = {}) {
   const ai = {
     status: 'idle',
@@ -106,8 +106,8 @@ describe('AiSearchCard', () => {
   });
 
   test('失败：给出错误与重试', () => {
-    const { ai } = renderCard({ status: 'error', error: 'AI 功能未配置' });
-    expect(screen.getByText('AI 功能未配置')).toBeInTheDocument();
+    const { ai } = renderCard({ status: 'error', error: 'AI 搜索未配置' });
+    expect(screen.getByText('AI 搜索未配置')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /重试/ }));
     expect(ai.run).toHaveBeenCalledWith('高数');

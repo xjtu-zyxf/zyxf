@@ -27,7 +27,7 @@ vi.mock('../api.js', () => ({
   renameFolder: vi.fn(),
   renameFile: vi.fn(),
   getFileUrl: vi.fn(),
-  chatStream: vi.fn(),
+  aiSearch: vi.fn(),
 }));
 
 // 预览浮层与上传弹窗会拉 OSS 等重依赖，本文件不测它们，用轻量替身。

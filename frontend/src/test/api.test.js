@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import api, { chatStream, exchangeOAuthCode, startOAuthBind, unbindAuthIdentity, uploadFile } from '../api.js';
+import api, { aiSearch, exchangeOAuthCode, startOAuthBind, unbindAuthIdentity, uploadFile } from '../api.js';
 import { TOKEN_KEY, getToken, setToken } from '../ui.js';
 
 const origFetch = global.fetch;
@@ -185,51 +185,25 @@ describe('uploadFile (XHR)', () => {
   });
 });
 
-describe('chatStream 的 401 处理', () => {
-  test('清 token 并派发 auth:expired，且抛出后端文案', async () => {
-    setToken('expired-token');
-    const onExpired = vi.fn();
-    window.addEventListener('auth:expired', onExpired);
-    mockFetchJson({ ok: false, status: 401, data: { error: '请先登录' } });
-
-    try {
-      await expect(chatStream([{ role: 'user', content: 'hi' }])).rejects.toThrow('请先登录');
-      expect(getToken()).toBeNull();
-      expect(onExpired).toHaveBeenCalledTimes(1);
-    } finally {
-      window.removeEventListener('auth:expired', onExpired);
-    }
-  });
-});
-
-describe('chatStream 流式解析与异常断流处理', () => {
-  function mockStream(chunks) {
-    const bytes = new TextEncoder().encode(chunks.join(''));
-    const stream = new ReadableStream({
-      start(controller) {
-        for (let i = 0; i < bytes.length; i += 3) {
-          controller.enqueue(bytes.slice(i, i + 3));
-        }
-        controller.close();
-      },
-    });
-    global.fetch = vi.fn(async () => ({ ok: true, body: stream }));
-  }
-
-  test('支持跨块多字节 UTF-8 拆分、CRLF 换行与 done 结束', async () => {
-    mockStream([
-      ': ping\r\ndata: {"type":"delta","text":"高数"}\r\n\r\n',
-      'data: {"type":"files","files":[{"id":1}]}\n\ndata: {"type":"done"}\n\n',
-    ]);
-    const onDelta = vi.fn();
-    const onFiles = vi.fn();
-    await chatStream([], { onDelta, onFiles });
-    expect(onDelta).toHaveBeenCalledWith('高数');
-    expect(onFiles).toHaveBeenCalledWith([{ id: 1 }]);
+describe('aiSearch', () => {
+  test('请求 /api/search/ai 并返回 files 列表', async () => {
+    const fetchMock = mockFetchJson({ data: { files: [{ id: 1, name: 'a.pdf' }], total: 1 } });
+    const files = await aiSearch('高数');
+    expect(files).toEqual([{ id: 1, name: 'a.pdf' }]);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/search/ai?q=%E9%AB%98%E6%95%B0');
+    expect(init.method).toBe('GET');
   });
 
-  test('流未收到 done 事件即结束时抛出错误而不是静默成功', async () => {
-    mockStream(['data: {"type":"files","files":[]}\n\n']);
-    await expect(chatStream([])).rejects.toThrow();
+  test('缺少 files 数组时回落为空数组', async () => {
+    mockFetchJson({ data: {} });
+    await expect(aiSearch('高数')).resolves.toEqual([]);
+    mockFetchJson({ data: { files: 'bad' } });
+    await expect(aiSearch('高数')).resolves.toEqual([]);
+  });
+
+  test('后端错误抛出后端文案', async () => {
+    mockFetchJson({ ok: false, status: 502, data: { error: 'AI 搜索暂时不可用，请稍后再试' } });
+    await expect(aiSearch('高数')).rejects.toThrow('AI 搜索暂时不可用，请稍后再试');
   });
 });

@@ -24,7 +24,7 @@ vi.mock('../api.js', () => ({
   renameFile: vi.fn(),
   renameFolder: vi.fn(),
   getFileUrl: vi.fn(),
-  chatStream: vi.fn(),
+  aiSearch: vi.fn(),
 }));
 const { default: BrowsePage } = await import('../pages/BrowsePage.jsx');
 

@@ -17,9 +17,7 @@ tags:
   - name: files
     description: 文件上传、预览、下载与管理
   - name: search
-    description: 智能搜索
-  - name: chat
-    description: AI 资料检索（Workers AI）
+    description: 智能搜索与 AI 语义检索（Cloudflare AI Search）
   - name: stats
     description: 下载与库容统计
   - name: sync
@@ -518,6 +516,40 @@ paths:
         '413':
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/files/preview-events:
+    post:
+      tags: [files]
+      summary: 上报客户端预览失败/超时/回退事件（仅写结构化日志）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, viewer]
+              properties:
+                file_id:
+                  type: integer
+                  nullable: true
+                ext:
+                  type: string
+                viewer:
+                  type: string
+                  enum: [pdf, pdfjs, text, markdown, code, image, audio, video, office, docx, spreadsheet, zip]
+                event:
+                  type: string
+                  enum: [error, timeout, fallback]
+                size:
+                  type: integer
+                  nullable: true
+                detail:
+                  type: string
+      responses:
+        '204':
+          description: 已记录
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/files/{id}/url:
     get:
       tags: [files]
@@ -568,13 +600,15 @@ paths:
         '200':
           description: 文件内容流
         '206':
-          description: Range 分片内容
+          description: Range 分片内容（含 Content-Range 与 Content-Length）
         '302':
           description: 重定向至外部存储地址
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+        '416':
+          description: Range 越界或格式无效
     head:
       tags: [files]
       summary: 获取文件内容元信息头
@@ -617,13 +651,15 @@ paths:
         '200':
           description: 文件内容流
         '206':
-          description: Range 分片内容
+          description: Range 分片内容（含 Content-Range 与 Content-Length）
         '302':
           description: 重定向至外部存储地址
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+        '416':
+          description: Range 越界或格式无效
     head:
       tags: [files]
       summary: 带文件名后缀获取文件内容元信息头
@@ -746,56 +782,34 @@ paths:
                   total:
                     type: integer
 
-  /api/chat/status:
+  /api/search/ai:
     get:
-      tags: [chat]
-      summary: 查询 AI 搜索功能是否已启用
+      tags: [search]
+      summary: AI 搜索卡语义检索（Cloudflare AI Search）
+      description: 调用绑定的 AI Search 实例检索，按 R2 对象键映射回 D1 文件记录；同一文件的多个命中分块会去重。
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 检索内容（服务端截取前 64 字符）
+          schema:
+            type: string
+            maxLength: 512
       responses:
         '200':
-          description: AI 启用状态
+          description: 命中资料列表
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  enabled:
-                    type: boolean
-
-  /api/chat:
-    post:
-      tags: [chat]
-      summary: 触发一次 Workers AI 检索（SSE 流式返回）
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [messages]
-              properties:
-                messages:
-                  type: array
-                  minItems: 1
-                  maxItems: 50
-                  items:
-                    type: object
-                    required: [role, content]
-                    properties:
-                      role:
-                        type: string
-                        enum: [user, assistant]
-                      content:
-                        type: string
-                        minLength: 1
-                        maxLength: 4000
-      responses:
-        '200':
-          description: SSE 事件流（delta / files / done / error）
-          content:
-            text/event-stream:
-              schema:
-                type: string
-        '400':
+                  files:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+        '502':
           $ref: '#/components/responses/ErrorResponse'
         '503':
           $ref: '#/components/responses/ErrorResponse'

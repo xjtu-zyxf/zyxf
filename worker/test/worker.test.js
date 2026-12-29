@@ -260,85 +260,112 @@ describe('Cloudflare Worker API Integration Tests', () => {
     assert.equal(body.user?.role, 'doc_admin');
   });
 
-  test('AI chat status, Workers AI binding guard, and tool-calling files event', async () => {
-    const statusOff = await app.request('/api/chat/status', {}, mockEnv);
-    assert.equal((await statusOff.json()).enabled, false);
+  test('AI Search binding guard, semantic retrieval mapping and failure handling', async () => {
+    // 未绑定 AI Search 时返回 503。
+    const unconfigured = await app.request('/api/search/ai?q=高数', {}, mockEnv);
+    assert.equal(unconfigured.status, 503);
+    assert.equal((await unconfigured.json()).error, 'AI 搜索未配置');
 
-    // 未绑定 Workers AI 时一律返回 503（不再支持客户端自带 Key）
-    const unavailable = await app.request(
-      '/api/chat',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: '高数' }],
-          llm: { apiKey: 'k', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-        }),
-      },
-      mockEnv
-    );
-    assert.equal(unavailable.status, 503);
-
-    // 服务端绑定 Workers AI 时跑一轮工具调用 + 【文件1】引用解析
-    let callNum = 0;
-    const aiEnv = {
+    let searchCalls = 0;
+    const makeAiEnv = (search) => ({
       ...mockEnv,
-      WORKERS_AI_MODEL: '@cf/zai-org/glm-4.7-flash',
-      AI: {
-        async run(model, input) {
-          callNum += 1;
-          assert.equal(model, '@cf/zai-org/glm-4.7-flash');
-          if (callNum === 1) {
-            assert.ok(Array.isArray(input.tools) && input.tools.length === 1);
-            return {
-              choices: [
-                {
-                  message: {
-                    role: 'assistant',
-                    content: null,
-                    tool_calls: [
-                      {
-                        id: 'tc_1',
-                        type: 'function',
-                        function: { name: 'search_files', arguments: '{"q":"高数"}' },
-                      },
-                    ],
-                  },
-                },
-              ],
-            };
-          }
+      DB: {
+        prepare(sql) {
+          let params = [];
           return {
-            choices: [
-              {
-                message: {
-                  role: 'assistant',
-                  content: '推荐查看【文件1】。',
-                },
-              },
-            ],
+            bind(...p) {
+              params = p;
+              return this;
+            },
+            async all() {
+              if (sql.includes('FROM folders')) {
+                return {
+                  results: [
+                    { id: 1, name: '高数', parent_id: null, created_at: 1 },
+                    { id: 2, name: '期末', parent_id: 1, created_at: 1 },
+                  ],
+                };
+              }
+              if (sql.includes('FROM files')) {
+                const rows = [
+                  { id: 10, name: '高数讲义.pdf', folder_id: 2, size: 1024, ext: 'pdf', created_at: 1, oss_key: 'zyxf/高数/高数讲义.pdf' },
+                  { id: 11, name: '线性代数.pdf', folder_id: 1, size: 2048, ext: 'pdf', created_at: 1, oss_key: 'zyxf/高数/线性代数.pdf' },
+                ];
+                return { results: rows.filter((r) => params.includes(r.oss_key)) };
+              }
+              return { results: [] };
+            },
           };
         },
       },
-    };
-
-    const statusOn = await app.request('/api/chat/status', {}, aiEnv);
-    assert.equal((await statusOn.json()).enabled, true);
-
-    const chatRes = await app.request(
-      '/api/chat',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'user', content: '找高数资料' }] }),
+      AI_SEARCH_INSTANCE: 'zyxf',
+      AI_SEARCH: {
+        get(id) {
+          assert.equal(id, 'zyxf');
+          return {
+            async search(input) {
+              searchCalls += 1;
+              return search(input);
+            },
+          };
+        },
       },
-      aiEnv
-    );
-    assert.equal(chatRes.status, 200);
-    const sseText = await chatRes.text();
-    assert.ok(sseText.includes('"type":"files"'), sseText);
-    assert.ok(sseText.includes('"name":"高数"'), sseText);
-    assert.ok(sseText.includes('"type":"done"'), sseText);
+    });
+
+    // 空查询直接返回空结果，不调用 AI Search。
+    const emptyEnv = makeAiEnv(async () => {
+      throw new Error('should not be called');
+    });
+    const emptyRes = await app.request('/api/search/ai?q=%20%20', {}, emptyEnv);
+    assert.equal(emptyRes.status, 200);
+    assert.deepEqual(await emptyRes.json(), { files: [], total: 0 });
+    assert.equal(searchCalls, 0);
+
+    // 命中分块按文件去重、保持 AI Search 返回顺序；D1 找不到的旧键直接忽略。
+    let seenInput = null;
+    const okEnv = makeAiEnv(async (input) => {
+      seenInput = input;
+      return {
+        chunks: [
+          { id: 'c1', score: 0.9, text: '第一段', item: { key: 'zyxf/高数/高数讲义.pdf' } },
+          { id: 'c2', score: 0.8, text: '同一文件的第二块', item: { key: 'zyxf/高数/高数讲义.pdf' } },
+          { id: 'c3', score: 0.7, text: '索引里有但 D1 无记录', item: { key: 'zyxf/高数/旧文件.pdf' } },
+          { id: 'c4', score: 0.6, text: '另一份', item: { key: 'zyxf/高数/线性代数.pdf' } },
+        ],
+      };
+    });
+    const okRes = await app.request('/api/search/ai?q=极限', {}, okEnv);
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(seenInput, {
+      query: '极限',
+      ai_search_options: { retrieval: { max_num_results: 10 } },
+    });
+    const okBody = await okRes.json();
+    assert.equal(okBody.total, 2);
+    assert.deepEqual(okBody.files.map((f) => f.id), [10, 11]);
+    assert.equal(okBody.files[0].folder_path, '高数/期末');
+    assert.equal(okBody.files[1].folder_path, '高数');
+    assert.equal(okBody.files[0].type, 'file');
+    assert.equal('oss_key' in okBody.files[0], false);
+
+    // 上游失败：结构化日志 + 502 文案。
+    const origConsoleError = console.error;
+    const errorLogs = [];
+    console.error = (line) => errorLogs.push(String(line));
+    try {
+      const failEnv = makeAiEnv(async () => {
+        throw new Error('upstream unavailable');
+      });
+      const failRes = await app.request('/api/search/ai?q=高数', {}, failEnv);
+      assert.equal(failRes.status, 502);
+      assert.equal((await failRes.json()).error, 'AI 搜索暂时不可用，请稍后再试');
+      assert.ok(
+        errorLogs.some((l) => l.includes('"tag":"search.ai_failed"')),
+        `expected search.ai_failed log, got: ${errorLogs.join('\n')}`
+      );
+    } finally {
+      console.error = origConsoleError;
+    }
   });
 
   test('Edge Cache caches tree/stats reads and invalidates on write', async () => {
@@ -679,5 +706,230 @@ describe('Cloudflare Worker API Integration Tests', () => {
     await scheduled({ cron: SYNC_CRON }, env);
     assert.equal(listCalled, 1);
     assert.ok(!sqls.some((s) => s.includes('download_logs')));
+  });
+
+  test('GET /api/files/:id/raw enforces shouldForceDownload and valid HTTP Range headers', async () => {
+    const payload = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    let currentFile = { id: 10, name: '高数讲义.pdf', oss_key: 'zyxf/高数讲义.pdf', ext: 'pdf', size: 10 };
+
+    const rawEnv = {
+      ...mockEnv,
+      DB: {
+        prepare() {
+          return {
+            bind() { return this; },
+            async first() { return currentFile; },
+          };
+        },
+      },
+      BUCKET: {
+        async get(_key, opts) {
+          const r = opts?.range;
+          if (r) {
+            if (typeof r.suffix === 'number') {
+              const len = Math.min(r.suffix, payload.length);
+              const slice = payload.slice(payload.length - len);
+              return {
+                body: slice,
+                size: payload.length,
+                range: { suffix: len },
+                httpEtag: '"etag-1"',
+                writeHttpMetadata() {},
+              };
+            }
+            const start = r.offset || 0;
+            if (start >= payload.length) {
+              return {
+                body: undefined,
+                size: payload.length,
+                range: { offset: start, length: 0 },
+                httpEtag: '"etag-1"',
+                writeHttpMetadata() {},
+              };
+            }
+            const len = Math.min(r.length ?? (payload.length - start), payload.length - start);
+            const slice = payload.slice(start, start + len);
+            return {
+              body: slice,
+              size: payload.length,
+              range: { offset: start, length: len },
+              httpEtag: '"etag-1"',
+              writeHttpMetadata() {},
+            };
+          }
+          return {
+            body: payload,
+            size: payload.length,
+            httpEtag: '"etag-1"',
+            writeHttpMetadata() {},
+          };
+        },
+      },
+    };
+
+    // 1. 合法 Range 返回 206 + Content-Range + Content-Length
+    const partialRes = await app.request(
+      '/api/files/10/raw',
+      { headers: { Range: 'bytes=2-5' } },
+      rawEnv
+    );
+    assert.equal(partialRes.status, 206);
+    assert.equal(partialRes.headers.get('content-range'), 'bytes 2-5/10');
+    assert.equal(partialRes.headers.get('content-length'), '4');
+    assert.equal(partialRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(partialRes.headers.get('content-disposition').startsWith('inline;'));
+    assert.deepEqual(new Uint8Array(await partialRes.arrayBuffer()), new Uint8Array([2, 3, 4, 5]));
+
+    // 2. suffix Range 返回末尾字节
+    const suffixRes = await app.request(
+      '/api/files/10/raw',
+      { headers: { Range: 'bytes=-3' } },
+      rawEnv
+    );
+    assert.equal(suffixRes.status, 206);
+    assert.equal(suffixRes.headers.get('content-range'), 'bytes 7-9/10');
+    assert.equal(suffixRes.headers.get('content-length'), '3');
+
+    // 3. 越界与语法错误 Range 返回 416 + Content-Range: bytes */total
+    const oobRes = await app.request(
+      '/api/files/10/raw',
+      { headers: { Range: 'bytes=50-60' } },
+      rawEnv
+    );
+    assert.equal(oobRes.status, 416);
+    assert.equal(oobRes.headers.get('content-range'), 'bytes */10');
+
+    const badRes = await app.request(
+      '/api/files/10/raw',
+      { headers: { Range: 'bytes=5-2' } },
+      rawEnv
+    );
+    assert.equal(badRes.status, 416);
+
+    // 4. SVG 强制走 attachment（防同源 XSS），PDF 与 PNG 保持 inline
+    currentFile = { id: 11, name: 'xss.svg', oss_key: 'zyxf/xss.svg', ext: 'svg', size: 10 };
+    const svgRes = await app.request('/api/files/11/raw', {}, rawEnv);
+    assert.equal(svgRes.status, 200);
+    assert.ok(svgRes.headers.get('content-disposition').startsWith('attachment;'));
+    assert.equal(svgRes.headers.get('content-type'), 'image/svg+xml');
+  });
+
+  test('PUT /api/files/upload enforces isExtAllowed (rejects unlisted extensions)', async () => {
+    const token = await signToken(
+      { id: 1, username: 'admin', role: 'doc_admin', epoch: 0 },
+      mockEnv.JWT_SECRET
+    );
+    const res = await app.request(
+      '/api/files/upload?filename=icon.svg&folder_id=1&size=4',
+      { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: new Uint8Array(4) },
+      mockEnv
+    );
+    assert.equal(res.status, 400);
+  });
+
+  test('POST /api/sync stores accurate MIME type from getContentType', async () => {
+    const token = await signToken(
+      { id: 1, username: 'admin', role: 'doc_admin', epoch: 0 },
+      mockEnv.JWT_SECRET
+    );
+    const insertedMimes = [];
+    const env = {
+      ...mockEnv,
+      R2_KEY_PREFIX: 'zyxf/',
+      BUCKET: {
+        async list() {
+          return {
+            objects: [
+              { key: 'zyxf/notes.txt', size: 12, uploaded: new Date() },
+              { key: 'zyxf/chart.png', size: 34, uploaded: new Date() },
+            ],
+            truncated: false,
+          };
+        },
+      },
+      DB: {
+        prepare(sql) {
+          let bound = [];
+          return {
+            bind(...args) { bound = args; return this; },
+            async all() { return { results: [] }; },
+            async first() {
+              if (sql.includes('FROM users')) {
+                return { id: 1, username: 'admin', role: 'doc_admin', token_epoch: 0 };
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes('INSERT INTO files')) {
+                insertedMimes.push(bound[4]);
+              }
+              return { meta: { changes: 1, last_row_id: 7 } };
+            },
+          };
+        },
+      },
+    };
+    const res = await app.request(
+      '/api/sync',
+      { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(insertedMimes, ['text/plain; charset=utf-8', 'image/png']);
+  });
+
+  test('POST /api/files/preview-events validates payload and returns 204', async () => {
+    const okRes = await app.request(
+      '/api/files/preview-events',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: 10, ext: 'docx', viewer: 'office', event: 'timeout', size: 1024 }),
+      },
+      mockEnv
+    );
+    assert.equal(okRes.status, 204);
+
+    const badRes = await app.request(
+      '/api/files/preview-events',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'invalid', viewer: 'office' }),
+      },
+      mockEnv
+    );
+    assert.equal(badRes.status, 400);
+  });
+
+  test('GET / and GET /folder/:id inject SSR #boot-list and #boot-contents into index.html (#162)', async () => {
+    const baseHtml = '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/index.js"></script></body></html>';
+    const ssrEnv = {
+      ...mockEnv,
+      ASSETS: {
+        async fetch() {
+          return new Response(baseHtml, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        },
+      },
+    };
+
+    const res = await app.request('/', { headers: { Accept: 'text/html' } }, ssrEnv);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-ssr-boot'), '1');
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+    const html = await res.text();
+    assert.ok(html.includes('id="boot-list"'), html);
+    assert.ok(html.includes('records-tag'), html);
+    assert.ok(html.includes('高数讲义.pdf'), html);
+    assert.ok(html.includes('id="boot-contents"'), html);
+    assert.ok(html.includes('contents:0:manual:asc'), html);
+
+    const subRes = await app.request('/folder/1', { headers: { Accept: 'text/html' } }, ssrEnv);
+    assert.equal(subRes.status, 200);
+    const subHtml = await subRes.text();
+    assert.ok(subHtml.includes('contents:1:manual:asc'), subHtml);
   });
 });

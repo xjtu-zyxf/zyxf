@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chatStream } from '../api.js';
+import { aiSearch } from '../api.js';
 
 /* ─────────────────────────────────────────────────────────
- * AI 搜索：搜索候选框顶部的一次性检索（统一走服务端 Workers AI）。
- * 状态机 idle → loading → done / error；只取检索结果（files 事件），
- * 正文增量不消费也不落地——卡片只展示命中条目（见 AiSearchCard）。
+ * AI 搜索：搜索候选框顶部的一次性检索（走服务端 Cloudflare AI Search 绑定）。
+ * 状态机 idle → loading → done / error；接口直接返回命中资料列表，
+ * 卡片只展示命中条目（见 AiSearchCard）。
  * ───────────────────────────────────────────────────────── */
 
 export function useAiSearch() {
@@ -41,14 +41,9 @@ export function useAiSearch() {
       setError('');
 
       try {
-        // 不接 onDelta：正文不展示，逐 token setState 也一并省掉。
-        await chatStream([{ role: 'user', content: question }], {
-          signal: abort.signal,
-          onFiles: (files) => {
-            // 中止后已 resolve 的回调仍会各触发一次，所以要判「这轮是否还有效」。
-            if (abortRef.current === abort && !abort.signal.aborted) setItems(files);
-          },
-        });
+        const files = await aiSearch(question, { signal: abort.signal });
+        // 中止后已 resolve 的 Promise 仍会走到这里，所以要判「这轮是否还有效」。
+        if (abortRef.current === abort && !abort.signal.aborted) setItems(files);
         if (abortRef.current === abort) setStatus('done');
       } catch (err) {
         // 只有 abortRef 已被清空/换人（reset、发起了下一轮、卸载）才彻底丢弃。

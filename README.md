@@ -1,6 +1,6 @@
 # 仲英学辅 · 资料库（zyxf）
 
-> 西安交通大学仲英书院学业辅导中心的在线资料库：按文件夹层级组织 PPT / Word / PDF / 图片 / 音视频等学习资料，提供智能搜索、AI 搜索、知识图谱与下载统计。全栈运行于 **Cloudflare Workers 一体化架构**（Static Assets + Hono + D1 + R2 + Workers AI），资料直存 Cloudflare R2 并经自定义下载域边缘直出。
+> 西安交通大学仲英书院学业辅导中心的在线资料库：按文件夹层级组织 PPT / Word / PDF / 图片 / 音视频等学习资料，提供智能搜索、AI 搜索、知识图谱与下载统计。全栈运行于 **Cloudflare Workers 一体化架构**（Static Assets + Hono + D1 + R2 + AI Search），资料直存 Cloudflare R2 并经自定义下载域边缘直出。
 
 - 线上主站：<https://zyxf.top>
 - R2 下载域：<https://dl.zyxf.top>
@@ -9,8 +9,8 @@
 
 - **资料管理**：文件夹任意嵌套；按名称、大小、时间排序，升降序可切换；拖拽 / 点击上传（经 Worker 原生 R2 绑定流式上传，单文件 ≤ 100 MB，零 S3 密钥）；后端返回面包屑数据（前端当前未在 UI 展示）
 - **智能搜索**：名称子串、汉字缩写（搜「高数」命中「高等数学」）、拼音全拼与首字母（`gaoshu` / `gdsx`）、所在文件夹路径命中；名称命中排在路径命中之前，结果标注所属文件夹
-- **AI 搜索**：搜索候选框顶部提供「AI 搜索更多结果」入口，点击即用当前关键词触发一次 AI 检索——LLM 按需调用资料库工具检索，命中的资料以可点击条目列在卡片里（跳转 / 预览），**不展示 LLM 正文**。直接使用 **Cloudflare Workers AI**（`@cf/zai-org/glm-4.7-flash`），免 Key 开箱即用
-- **全格式在线查看**：PDF 在浮层内用浏览器自带阅读器打开；代码 / 纯文本 / Markdown（30+ 种格式）按纯文本解码渲染（兼容 UTF-8 / GB18030）；图片（PNG、JPG、WebP、GIF、SVG 等）支持缩放、旋转、拖拽平移；音视频（MP4、WebM、MP3、WAV、OGG 等）支持 `Range` 分片流式播放；Office 文档（Word / PPT / Excel）通过微软官方 Office Web Viewer 免下载预览；压缩包及可执行文件提示安全下载
+- **AI 搜索**：搜索候选框顶部提供「AI 搜索更多结果」入口，点击即用当前关键词触发一次 AI 检索——Worker 通过 **Cloudflare AI Search** 绑定（命名空间 / 实例均为 `zyxf`）做语义 / 混合检索，命中分块按 R2 对象键映射回 D1 文件记录并去重，以可点击条目列在卡片里（跳转 / 预览），**不展示检索分块正文**。仅能命中 AI Search 索引内的资料（当前支持的格式与大小见 Cloudflare 文档）
+- **全格式在线查看**：各预览器按需独立 `lazy()` 拆包，支持同目录上/下一份切换与快捷键；PDF 桌面端走浏览器原生阅读器、移动端（含 iOS Safari / 微信内嵌）自动按需切 PDF.js（Range 分片 + CJK CMap）；文本/代码/Markdown（30+ 种格式）支持 `Range` 前 512 KB 局部拉取、UTF-8/GB18030 截断边界安全解码、Markdown 安全渲染切换与轻量语法高亮；图片支持非被动滚轮缩放、移动端双指捏合与双击放大、快捷键；音视频支持 `Range` 分片与元数据预加载；Office（Word / PPT / Excel）基于 `embed.aspx` 并配 10s 软超时兜底与按需纯前端本地回退（`.docx` / `.xlsx` / `.csv`）；`.zip` 支持 Range 读取 Central Directory 无整包下载预览目录树；其余压缩包及不可预览文件提示安全下载
 - **下载**：点击条目打开浮层或直接下载；客户端请求 `/api/files/:id/url?download=1` 完成下载记账后，由 `dl.zyxf.top` R2 自定义域边缘直出（未配公共下载域时回落同源 `/api/files/:id/raw`）
 - **知识图谱**：按目录连接关系的力导向图，点击节点跳转文件夹或打开文件浮层，支持全库视图与当前文件夹邻域放大
 - **统计面板**（`/dashboard`）：近一年 GitHub 式下载热力图、文件类型分布、下载 / 占用排行、今日上传下载动态与累计下载量；Worker 侧对目录树（60s）与统计数据（30s）接入 **Cloudflare Cache API（`caches.default`）**，写路径主动失效，并每天定时清理超过保留期的 `download_logs`
@@ -24,7 +24,7 @@
 | 构建 / 测试 | Vite 8 · Vitest 5 + Testing Library | 前端测试跑 jsdom；Worker 测试使用 Node 内置 `node:test` |
 | 样式 | TailwindCSS 4 | 设计 token 与断点覆写见 `tailwind.config.js` / [docs/DESIGN.md](docs/DESIGN.md) |
 | 动效 / 可视化 | framer-motion · GSAP · three.js · d3-force · lucide-react · react-icons | three.js 渲染登录页 WebGL 背景；d3-force 驱动知识图谱；图标用 lucide-react 与 react-icons |
-| 边缘后端 | Cloudflare Workers · Hono · D1 · R2 · Workers AI | `worker/` 承担 API、Static Assets SPA 兜底、Edge Cache、Cron 日志清理与 R2 原生绑定流式读写 |
+| 边缘后端 | Cloudflare Workers · Hono · D1 · R2 · AI Search | `worker/` 承担 API、Static Assets SPA 兜底、Edge Cache、Cron 日志清理与 R2 原生绑定流式读写 |
 | 安全与搜索 | WebCrypto JWT · scrypt / bcryptjs · pinyin-pro | 原生 WebCrypto JWT（兼容历史 bcrypt 密码与 `epoch` 声明）；拼音全拼 / 首字母 / 汉字缩写匹配 |
 | 部署与 CI | Cloudflare Workers Builds · GitHub Actions | 推代码触发 GitHub Actions 测试与 `npm audit`；合入 `main` 后由 Workers Builds 自动构建并发布 |
 
@@ -40,7 +40,7 @@
 # 1. 构建前端静态产物（供 Worker Static Assets 托管）
 cd frontend && npm install && npm run build
 
-# 2. 初始化本地 D1 表结构并启动 Wrangler 本地模拟环境（D1 / R2 / Workers AI）
+# 2. 初始化本地 D1 表结构并启动 Wrangler 本地模拟环境（D1 / R2；AI Search 绑定 remote 代理到线上实例）
 cd ../worker && npm install
 npm run migrate:local
 npm run dev
@@ -52,7 +52,7 @@ npm run dev
 
 ## 环境变量与配置
 
-非敏感配置收敛在 [worker/wrangler.toml](worker/wrangler.toml)（含 D1 `zyxf-db`、R2 `zyxf`、Workers AI、Cron `0 3 * * *` 与 `R2_PUBLIC_BASE = "https://dl.zyxf.top"` 等）；敏感密钥通过 `npx wrangler secret put` 写入 Cloudflare：
+非敏感配置收敛在 [worker/wrangler.toml](worker/wrangler.toml)（含 D1 `zyxf-db`、R2 `zyxf`、AI Search 实例 `zyxf`、Cron `0 3 * * *` 与 `R2_PUBLIC_BASE = "https://dl.zyxf.top"` 等）；敏感密钥通过 `npx wrangler secret put` 写入 Cloudflare：
 
 | Secret / 变量 | 位置 | 说明 |
 |---|---|---|
@@ -60,7 +60,7 @@ npm run dev
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Secret（GitHub 登录） | GitHub OAuth App 凭据（未配置时自动隐藏前端 GitHub 登录按钮） |
 | `GITHUB_ORG` / `GITHUB_ADMIN_TEAM` / `OAUTH_PUBLIC_ORIGIN` | `wrangler.toml` `[vars]` | 组织与管理员团队校验配置（默认 `xjtu-zyxf` / `web-admin`）及 OAuth 回调基址（`https://zyxf.top`） |
 | `R2_PUBLIC_BASE` / `R2_KEY_PREFIX` | `wrangler.toml` `[vars]` | 下载自定义域（`https://dl.zyxf.top`）与对象键前缀（`zyxf/`） |
-| `WORKERS_AI_MODEL` | `wrangler.toml` `[vars]` | Workers AI 模型（当前 `@cf/zai-org/glm-4.7-flash`） |
+| `AI_SEARCH` / `AI_SEARCH_INSTANCE` | `wrangler.toml` `[[ai_search_namespaces]]` + `[vars]` | AI Search 命名空间绑定（`namespace = "zyxf"`，`remote = true` 让 `wrangler dev` 代理到线上）与检索的实例 ID（`zyxf`） |
 | `DOWNLOAD_LOG_RETENTION_DAYS` | `wrangler.toml` `[vars]` | 下载日志保留天数（默认 `400`，由 Cron 定时清理） |
 | `CORS_ORIGIN` | `wrangler.toml` `[vars]` | 允许跨域来源（`https://zyxf.top`） |
 
@@ -68,14 +68,14 @@ npm run dev
 
 ```text
 zyxf/
-├── worker/                # Cloudflare Worker 后端（Hono + Static Assets + D1 + R2 + Workers AI）
+├── worker/                # Cloudflare Worker 后端（Hono + Static Assets + D1 + R2 + AI Search）
 │   ├── src/
 │   │   ├── index.js       # 入口：CORS / 安全头 / 认证中间件 / Cron 日志清理 / Static Assets 兜底
 │   │   ├── cache.js       # Cloudflare Cache API 封装（tree 60s / stats 30s，写路径失效）
 │   │   ├── db.js / auth.js / storage.js   # D1 查询、WebCrypto JWT/scrypt、R2 预签名/对象管理
 │   │   ├── searchMatch.js # 搜索匹配纯函数（前缀 / 子串 / 汉字缩写 / 拼音）
 │   │   ├── extPolicy.js   # 扩展名白名单与安全下载策略（前端经 @worker 别名复用）
-│   │   └── routes/        # auth / folders / files / search / chat / stats / sync
+│   │   └── routes/        # auth / folders / files / search（含 AI Search 检索）/ stats / sync
 │   ├── schema.sql         # D1 数据库表结构
 │   ├── wrangler.toml      # Worker 绑定、Cron 与生产变量配置
 │   └── test/              # node:test 单元测试与集成测试

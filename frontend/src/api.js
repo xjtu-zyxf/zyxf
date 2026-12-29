@@ -94,76 +94,12 @@ export default api;
 // ---- helpers ----
 
 /**
- * AI 聊天（SSE 流式）。原生 fetch 逐行解析。
- * 事件回调：onDelta（文本增量）、onFiles（引用的文件列表）。
+ * AI 搜索：调用 Worker 的 AI Search 检索接口，返回命中资料列表。
  * 用 AbortSignal 中止；非 2xx 抛 Error（message 为后端提示）。
  */
-export async function chatStream(messages, { onDelta, onFiles, signal } = {}) {
-  const token = getToken();
-  const res = await fetch(`${API_BASE}/chat`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ messages }),
-    signal,
-  });
-
-  if (!res.ok) {
-    handleUnauthorized(res.status);
-    let message = i18n.t('common.requestFailed', { status: res.status });
-    try {
-      const data = await res.json();
-      if (data?.error) message = data.error;
-    } catch {
-      /* keep default */
-    }
-    throw new Error(message);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let completed = false;
-  let reachedEof = false;
-
-  const consumeLine = (rawLine) => {
-    const line = rawLine.trim();
-    if (!line.startsWith('data:')) return;
-    let event;
-    try {
-      event = JSON.parse(line.slice(5).trim());
-    } catch {
-      return;
-    }
-    if (event.type === 'delta') onDelta?.(event.text);
-    else if (event.type === 'files') onFiles?.(event.files);
-    else if (event.type === 'error') throw new Error(event.message || i18n.t('aiSearch.err'));
-    else if (event.type === 'done') completed = true;
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        reachedEof = true;
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      let nl;
-      while ((nl = buffer.indexOf('\n')) >= 0) {
-        consumeLine(buffer.slice(0, nl));
-        buffer = buffer.slice(nl + 1);
-      }
-    }
-    buffer += decoder.decode();
-    if (buffer) consumeLine(buffer);
-    if (!completed) throw new Error(i18n.t('aiSearch.err'));
-  } finally {
-    if (!reachedEof) await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
+export async function aiSearch(q, { signal } = {}) {
+  const { data } = await api.get('/search/ai', { params: { q }, signal });
+  return Array.isArray(data?.files) ? data.files : [];
 }
 
 export async function getAuthProviders({ signal } = {}) {
