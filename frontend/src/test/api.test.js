@@ -1,5 +1,13 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import api, { aiSearch, exchangeOAuthCode, startOAuthBind, unbindAuthIdentity, uploadFile } from '../api.js';
+import api, {
+  aiSearch,
+  confirmAccountMerge,
+  exchangeOAuthCode,
+  getAccountMergePreview,
+  startOAuthBind,
+  unbindAuthIdentity,
+  uploadFile,
+} from '../api.js';
 import { TOKEN_KEY, getToken, setToken } from '../ui.js';
 
 const origFetch = global.fetch;
@@ -112,6 +120,23 @@ describe('oauth helpers', () => {
     mockFetchJson({ data: { user: { id: 'usr_01', identities: [{ provider: 'github' }] } } });
     const unbound = await unbindAuthIdentity('qq');
     expect(unbound.user.identities[0].provider).toBe('github');
+  });
+
+  test('account merge helpers hit the expected endpoints', async () => {
+    setToken('tok');
+    const previewFetch = mockFetchJson({
+      data: { merge: { provider: 'github', target: { display_name: 'Alice' }, source: { display_name: 'Bob' } } },
+    });
+    const preview = await getAccountMergePreview('ticket/with chars');
+    expect(previewFetch.mock.calls[0][0]).toBe('/api/auth/merge/ticket%2Fwith%20chars');
+    expect(previewFetch.mock.calls[0][1].method).toBe('GET');
+    expect(preview.source.display_name).toBe('Bob');
+
+    const confirmFetch = mockFetchJson({ data: { auth_code: 'merge_code' } });
+    const confirmed = await confirmAccountMerge('ticket123');
+    expect(confirmFetch.mock.calls[0][0]).toBe('/api/auth/merge/ticket123');
+    expect(confirmFetch.mock.calls[0][1].method).toBe('POST');
+    expect(confirmed.authCode).toBe('merge_code');
   });
 });
 

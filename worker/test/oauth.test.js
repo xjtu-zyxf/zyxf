@@ -484,7 +484,7 @@ describe('Unified OAuth (GitHub + QQ) with usr_<ULID>', () => {
         'https://thirdqq.qlogo.cn/g?b=oidb&k=abc'
       );
 
-      // 4. Reject binding an already-taken QQ identity to a second account
+      // 4. Binding an already-taken QQ identity issues a one-time merge ticket instead of overwriting it
       const bobId = generateUserId();
       db.users.push({ id: bobId, role: 'user', display_name: 'Bob', avatar_url: null, email: null, token_epoch: 0, created_at: 1, updated_at: 1 });
       const { signToken } = await import('../src/auth.js');
@@ -501,7 +501,11 @@ describe('Unified OAuth (GitHub + QQ) with usr_<ULID>', () => {
         { headers: { Cookie: bobCookie } },
         env
       );
-      assert.equal(new URL(bobCb.headers.get('location')).searchParams.get('oauth_error'), 'oauth_identity_taken');
+      const bobLoc = new URL(bobCb.headers.get('location'));
+      assert.equal(bobLoc.pathname, '/account/merge');
+      assert.ok(bobLoc.searchParams.get('ticket'));
+      assert.equal(db.users.length, 2);
+      assert.equal(db.identities.length, 2);
 
       // 5. Unbind QQ succeeds when 2 identities exist
       const unbindOk = await app.request(

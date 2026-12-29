@@ -117,6 +117,17 @@ export async function startOAuthBind(provider) {
   return data;
 }
 
+export async function getAccountMergePreview(ticket, { signal } = {}) {
+  const { data } = await api.get(`/auth/merge/${encodeURIComponent(ticket)}`, { signal });
+  return data?.merge || null;
+}
+
+export async function confirmAccountMerge(ticket) {
+  const { data } = await api.post(`/auth/merge/${encodeURIComponent(ticket)}`);
+  if (!data?.auth_code) throw new Error(i18n.t('common.actionFailed'));
+  return { authCode: data.auth_code };
+}
+
 export async function getAuthIdentities({ signal } = {}) {
   const { data } = await api.get('/auth/identities', { signal });
   return Array.isArray(data?.identities) ? data.identities : [];

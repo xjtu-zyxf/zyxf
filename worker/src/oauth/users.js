@@ -207,6 +207,8 @@ export async function bindIdentityToUser(db, userId, identity) {
   if (existing && existing.user_id !== userId) {
     const err = new Error('Identity already bound to another account');
     err.code = 'oauth_identity_taken';
+    err.existingUserId = existing.user_id;
+    err.existingIdentityId = existing.id;
     throw err;
   }
 

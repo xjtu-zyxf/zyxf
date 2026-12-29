@@ -23,3 +23,4 @@ export const DEFAULT_LOG_RETENTION_DAYS = 400;
 export const SYNC_CRON = '0 4 */3 * *';
 export const OAUTH_STATE_TTL_SEC = 600;
 export const OAUTH_EXCHANGE_CODE_TTL_MS = 60_000;
+export const ACCOUNT_MERGE_TICKET_TTL_MS = 5 * 60 * 1000;

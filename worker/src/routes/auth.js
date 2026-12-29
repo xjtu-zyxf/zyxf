@@ -16,6 +16,11 @@ import {
   upsertOAuthUser,
   verifyOAuthStateCookie,
 } from '../oauth.js';
+import {
+  confirmAccountMerge,
+  createAccountMergeIntent,
+  previewAccountMerge,
+} from '../accountMerge.js';
 
 const app = new Hono();
 
@@ -159,6 +164,27 @@ app.get('/oauth/:provider/callback', async (c) => {
       302
     );
   } catch (err) {
+    if (
+      err?.code === 'oauth_identity_taken' &&
+      statePayload?.intent === 'bind' &&
+      err.existingUserId &&
+      err.existingIdentityId
+    ) {
+      try {
+        const ticket = await createAccountMergeIntent(c.env.DB, {
+          targetUserId: statePayload.bindUserId,
+          sourceUserId: err.existingUserId,
+          identityId: err.existingIdentityId,
+          provider: provider.id,
+        });
+        const url = new URL(`${origin}/account/merge`);
+        url.searchParams.set('ticket', ticket);
+        return redirectWithCookie(url.toString(), clearCookie, 302);
+      } catch (ticketErr) {
+        console.error('account merge ticket create failed:', ticketErr?.message || ticketErr);
+        return failRedirect('oauth_identity_taken', failTarget);
+      }
+    }
     console.error(`${provider.id} OAuth callback error:`, err?.message || err);
     return failRedirect(err?.code || 'oauth_exchange_failed', failTarget);
   }
@@ -193,6 +219,30 @@ app.post('/oauth/exchange', async (c) => {
   );
 
   return c.json({ token, user: stripEpoch(profile) });
+});
+
+app.get('/merge/:ticket', async (c) => {
+  const user = c.get('user');
+  if (!user) return c.json({ error: 'unauthenticated' }, 401);
+  try {
+    const merge = await previewAccountMerge(c.env.DB, user.id, c.req.param('ticket'));
+    return c.json({ merge });
+  } catch (err) {
+    if (err?.status) return c.json({ error: err.message }, err.status);
+    throw err;
+  }
+});
+
+app.post('/merge/:ticket', async (c) => {
+  const user = c.get('user');
+  if (!user) return c.json({ error: 'unauthenticated' }, 401);
+  try {
+    const { authCode } = await confirmAccountMerge(c.env.DB, user.id, c.req.param('ticket'));
+    return c.json({ auth_code: authCode });
+  } catch (err) {
+    if (err?.status) return c.json({ error: err.message }, err.status);
+    throw err;
+  }
 });
 
 app.get('/me', async (c) => {

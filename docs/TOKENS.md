@@ -167,6 +167,7 @@
 | `TREE_CACHE_TTL_SEC` / `STATS_CACHE_TTL_SEC` | `60` / `30` | 目录树与统计面板边缘缓存 TTL |
 | `CORS_MAX_AGE_SEC` / `DEFAULT_LOG_RETENTION_DAYS` | `86_400` / `400` | CORS 预检缓存与日志保留天数 |
 | `OAUTH_STATE_TTL_SEC` / `OAUTH_EXCHANGE_CODE_TTL_MS` | `600` / `60_000` | OAuth state Cookie 与交换码有效期 |
+| `ACCOUNT_MERGE_TICKET_TTL_MS` | `300000` | 确认式账户合并一次性票据有效期 |
 
 ### 8.2 前端常量 (`frontend/src/constants/`)
 

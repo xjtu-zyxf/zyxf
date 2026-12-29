@@ -91,6 +91,20 @@ CREATE TABLE IF NOT EXISTS oauth_exchange_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_exp ON oauth_exchange_codes(expires_at);
 
+CREATE TABLE IF NOT EXISTS account_merge_intents (
+  code_hash TEXT PRIMARY KEY,
+  target_user_id TEXT NOT NULL,
+  source_user_id TEXT NOT NULL,
+  identity_id INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (source_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (identity_id) REFERENCES user_identities(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_account_merge_intents_exp ON account_merge_intents(expires_at);
+
 CREATE TABLE IF NOT EXISTS departments (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
