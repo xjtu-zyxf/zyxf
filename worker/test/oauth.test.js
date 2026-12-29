@@ -188,6 +188,8 @@ function mockOAuthFetch({
   ghEmails = [],
   membershipStatus = 404,
   membershipBody = null,
+  superAdminMembershipStatus = 404,
+  superAdminMembershipBody = null,
   qqOpenid = 'OPENID_123456',
   qqUnionid = 'UNIONID_987654',
   qqNickname = 'QQ小明',
@@ -195,8 +197,10 @@ function mockOAuthFetch({
   expectUnionId = false,
 } = {}) {
   const origFetch = globalThis.fetch;
+  const urls = [];
   globalThis.fetch = async (url) => {
     const u = String(url);
+    urls.push(u);
     if (u === 'https://github.com/login/oauth/access_token') {
       return new Response(JSON.stringify({ access_token: 'gho_test_token' }), {
         status: 200,
@@ -218,6 +222,12 @@ function mockOAuthFetch({
     if (u.startsWith('https://api.github.com/orgs/xjtu-zyxf/teams/web-admin/memberships/')) {
       return new Response(membershipBody ? JSON.stringify(membershipBody) : null, {
         status: membershipStatus,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.startsWith('https://api.github.com/orgs/xjtu-zyxf/teams/super-admin/memberships/')) {
+      return new Response(superAdminMembershipBody ? JSON.stringify(superAdminMembershipBody) : null, {
+        status: superAdminMembershipStatus,
         headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -244,6 +254,7 @@ function mockOAuthFetch({
     return new Response(`unexpected: ${u}`, { status: 500 });
   };
   return {
+    urls,
     restore() {
       globalThis.fetch = origFetch;
     },
@@ -534,6 +545,69 @@ describe('Unified OAuth (GitHub + QQ) with usr_<ULID>', () => {
       assert.equal(cbRes.status, 302);
       assert.equal(db.users[0].role, 'user');
       assert.equal(db.users[0].token_epoch, 1);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  test('GitHub login grants super_admin when user is an active member of GITHUB_SUPER_ADMIN_TEAM', async () => {
+    const db = createMemoryDb();
+    const env = makeEnv(db, { GITHUB_SUPER_ADMIN_TEAM: 'super-admin' });
+    const mock = mockOAuthFetch({
+      ghUser: { id: 2002, login: 'carol', name: 'Carol', avatar_url: null, email: null },
+      membershipStatus: 404,
+      superAdminMembershipStatus: 200,
+      superAdminMembershipBody: { state: 'active', role: 'member' },
+    });
+
+    try {
+      const startRes = await app.request('/api/auth/oauth/github/start', {}, env);
+      const state = new URL(startRes.headers.get('location')).searchParams.get('state');
+      const cookie = extractCookiePair(startRes.headers.get('set-cookie'));
+      const cbRes = await app.request(
+        `/api/auth/oauth/github/callback?code=gh_code_super&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: cookie } },
+        env
+      );
+      assert.equal(cbRes.status, 302);
+      const authCode = new URL(cbRes.headers.get('location')).searchParams.get('auth_code');
+      const exRes = await app.request(
+        '/api/auth/oauth/exchange',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auth_code: authCode }) },
+        env
+      );
+      assert.equal(exRes.status, 200);
+      const { user } = await exRes.json();
+      assert.equal(user.role, 'super_admin');
+      assert.ok(
+        mock.urls.includes('https://api.github.com/orgs/xjtu-zyxf/teams/super-admin/memberships/carol')
+      );
+    } finally {
+      mock.restore();
+    }
+  });
+
+  test('GitHub login does not grant super_admin for a pending super-admin team membership', async () => {
+    const db = createMemoryDb();
+    const env = makeEnv(db, { GITHUB_SUPER_ADMIN_TEAM: 'super-admin' });
+    const mock = mockOAuthFetch({
+      ghUser: { id: 2003, login: 'dave', name: 'Dave', avatar_url: null, email: null },
+      membershipStatus: 404,
+      superAdminMembershipStatus: 200,
+      superAdminMembershipBody: { state: 'pending', role: 'member' },
+    });
+
+    try {
+      const startRes = await app.request('/api/auth/oauth/github/start', {}, env);
+      const state = new URL(startRes.headers.get('location')).searchParams.get('state');
+      const cookie = extractCookiePair(startRes.headers.get('set-cookie'));
+      const cbRes = await app.request(
+        `/api/auth/oauth/github/callback?code=gh_code_pending&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: cookie } },
+        env
+      );
+      assert.equal(cbRes.status, 302);
+      assert.equal(db.users[0].role, 'user');
     } finally {
       mock.restore();
     }

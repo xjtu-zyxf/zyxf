@@ -18,11 +18,8 @@ describe('Cloudflare Worker API Integration Tests', () => {
             return this;
           },
           async all() {
-            if (sql.includes('WITH RECURSIVE')) {
-              return { results: [{ id: 1, size: 2048 }] };
-            }
             if (sql.includes('FROM folders')) {
-              return { results: [{ id: 1, name: '高数', parent_id: null, sort_order: 1 }] };
+              return { results: [{ id: 1, name: '高数', parent_id: null, sort_order: 1, created_at: 1, size: 2048 }] };
             }
             if (sql.includes('FROM files')) {
               return { results: [{ id: 10, name: '高数讲义.pdf', folder_id: 1, size: 1024, ext: 'pdf' }] };
@@ -428,6 +425,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
     const pruneEnv = {
       DOWNLOAD_LOG_RETENTION_DAYS: '30',
       DB: {
+        async batch(stmts) {
+          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+        },
         prepare(sql) {
           return {
             bind(...params) {
@@ -471,6 +471,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
         },
       },
       DB: {
+        async batch(stmts) {
+          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+        },
         prepare(sql) {
           return {
             bind() {
@@ -564,6 +567,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
         },
       },
       DB: {
+        async batch(stmts) {
+          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+        },
         prepare(sql) {
           return {
             bind() {
@@ -643,6 +649,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
         },
       },
       DB: {
+        async batch(stmts) {
+          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+        },
         prepare(sql) {
           return {
             bind() { return this; },
@@ -848,6 +857,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
         },
       },
       DB: {
+        async batch(stmts) {
+          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+        },
         prepare(sql) {
           let bound = [];
           return {

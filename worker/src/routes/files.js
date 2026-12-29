@@ -12,6 +12,7 @@ import {
 import { invalidateLibraryCaches } from '../cache.js';
 import { MAX_UPLOAD_BYTES } from '../constants.js';
 import { logWarn } from '../logger.js';
+import { rebuildFolderSizes } from '../folderSizes.js';
 
 const app = new Hono();
 
@@ -188,6 +189,7 @@ app.put('/upload', requireAdmin, async (c) => {
     );
     newId = res.lastInsertRowid;
     await dbRun(c.env.DB, 'UPDATE files SET sort_order = ? WHERE id = ?', newId, newId);
+    await rebuildFolderSizes(c.env.DB);
   } catch (err) {
     await deleteStorageObject(key, c.env).catch((delErr) => {
       logWarn('r2.rollback_delete_failed', c, delErr, { key });
@@ -471,6 +473,7 @@ app.patch('/:id', requireAdmin, async (c) => {
     ext,
     id
   );
+  await rebuildFolderSizes(c.env.DB);
   await invalidateLibraryCaches(c);
 
   return c.json({ id, name: newName, folder_id: newFolderId, oss_key: newKey, ext });
@@ -490,6 +493,7 @@ app.delete('/:id', requireAdmin, async (c) => {
   });
   // 从数据库中删除
   await dbRun(c.env.DB, 'DELETE FROM files WHERE id = ?', id);
+  await rebuildFolderSizes(c.env.DB);
   await invalidateLibraryCaches(c);
 
   return c.json({ ok: true, removed: id });

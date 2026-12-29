@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { dbAll, dbGet, dbRun, dbBatch } from '../db.js';
 import { requireAdmin } from '../auth.js';
 import { readEdgeCache, respondWithEdgeCache, invalidateLibraryCaches } from '../cache.js';
-import { FOLDER_BATCH_SIZE, TREE_CACHE_TTL_SEC } from '../constants.js';
+import { TREE_CACHE_TTL_SEC } from '../constants.js';
+import { rebuildFolderSizes } from '../folderSizes.js';
 
 const app = new Hono();
 
@@ -61,33 +62,6 @@ app.get('/tree', async (c) => {
   return respondWithEdgeCache(c, '/api/folders/tree', { tree: build(null), files: rootFiles }, TREE_CACHE_TTL_SEC);
 });
 
-// 辅助函数：通过递归 CTE 计算一组文件夹的后代文件累计总大小
-async function computeFolderSizes(db, folderIds) {
-  if (!folderIds || !folderIds.length) return {};
-  const map = {};
-  const BATCH_SIZE = FOLDER_BATCH_SIZE;
-  for (let i = 0; i < folderIds.length; i += BATCH_SIZE) {
-    const chunk = folderIds.slice(i, i + BATCH_SIZE);
-    const placeholders = chunk.map(() => '?').join(',');
-    const sql = `
-      WITH RECURSIVE sub(root_id, id) AS (
-        SELECT id AS root_id, id FROM folders WHERE id IN (${placeholders})
-        UNION ALL
-        SELECT s.root_id, f.id FROM folders f JOIN sub s ON f.parent_id = s.id
-      )
-      SELECT s.root_id AS id, COALESCE(SUM(fl.size), 0) AS size
-      FROM sub s
-      LEFT JOIN files fl ON fl.folder_id = s.id
-      GROUP BY s.root_id
-    `;
-    const rows = await dbAll(db, sql, ...chunk);
-    for (const r of rows) {
-      map[r.id] = r.size || 0;
-    }
-  }
-  return map;
-}
-
 // 加载指定目录内容（供 GET /api/folders/:id/contents 与 Worker 首屏预热共用，保证排序与 items 契约一致）
 export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw = 'asc') {
   let folder = null;
@@ -117,35 +91,33 @@ export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw
   const isNameSort = sort === 'name';
   const isManualSort = sort === 'manual';
 
-  let folderOrderSql = 'sort_order ASC, id ASC';
+  let folderOrderSql = 'f.sort_order ASC, f.id ASC';
   let fileOrderSql = 'sort_order ASC, id ASC';
 
   if (isNameSort) {
-    folderOrderSql = `name COLLATE NOCASE ${order}, id ASC`;
+    folderOrderSql = `f.name COLLATE NOCASE ${order}, f.id ASC`;
     fileOrderSql = `name COLLATE NOCASE ${order}, id ASC`;
   } else if (sort === 'created_at') {
-    folderOrderSql = `created_at ${order}, id ASC`;
+    folderOrderSql = `f.created_at ${order}, f.id ASC`;
     fileOrderSql = `created_at ${order}, id ASC`;
   } else if (isSizeSort) {
-    folderOrderSql = 'name COLLATE NOCASE ASC, id ASC';
+    folderOrderSql = 'f.name COLLATE NOCASE ASC, f.id ASC';
     fileOrderSql = `size ${order}, id ASC`;
   }
 
-  const parentClause = folderId === null ? 'parent_id IS NULL' : 'parent_id = ?';
+  const parentClause = folderId === null ? 'f.parent_id IS NULL' : 'f.parent_id = ?';
   const fileClause = folderId === null ? 'folder_id IS NULL' : 'folder_id = ?';
   const queryArgs = folderId === null ? [] : [folderId];
 
   const folders = (await dbAll(
     db,
-    `SELECT id, name, parent_id, sort_order, created_at FROM folders WHERE ${parentClause} ORDER BY ${folderOrderSql}`,
+    `SELECT f.id, f.name, f.parent_id, f.sort_order, f.created_at, COALESCE(fs.size, 0) AS size
+     FROM folders f
+     LEFT JOIN folder_sizes fs ON fs.folder_id = f.id
+     WHERE ${parentClause}
+     ORDER BY ${folderOrderSql}`,
     ...queryArgs
   )).map((f) => ({ ...f, type: 'folder' }));
-
-  // 计算每个文件夹的后代文件总大小（递归累加）
-  const sizeMap = await computeFolderSizes(db, folders.map((f) => f.id));
-  for (const f of folders) {
-    f.size = sizeMap[f.id] || 0;
-  }
 
   if (isSizeSort) {
     folders.sort((a, b) => {
@@ -227,6 +199,7 @@ app.post('/', requireAdmin, async (c) => {
 
   const newId = res.lastInsertRowid;
   await dbRun(c.env.DB, 'UPDATE folders SET sort_order = ? WHERE id = ?', newId, newId);
+  await rebuildFolderSizes(c.env.DB);
   await invalidateLibraryCaches(c);
 
   return c.json({ id: newId, name, parent_id: parentId, created_at: now, sort_order: newId }, 201);
@@ -272,6 +245,7 @@ app.patch('/:id', requireAdmin, async (c) => {
   if (dup) return c.json({ error: '同级目录下已存在同名文件夹' }, 409);
 
   await dbRun(c.env.DB, 'UPDATE folders SET name = ?, parent_id = ? WHERE id = ?', newName, newParentId, id);
+  await rebuildFolderSizes(c.env.DB);
   await invalidateLibraryCaches(c);
 
   return c.json({ id, name: newName, parent_id: newParentId });
@@ -311,6 +285,7 @@ app.delete('/:id', requireAdmin, async (c) => {
 
   // 级联删除由数据库外键约束或手动级联处理
   await dbRun(c.env.DB, 'DELETE FROM folders WHERE id = ?', id);
+  await rebuildFolderSizes(c.env.DB);
   await invalidateLibraryCaches(c);
 
   return c.json({ ok: true, removed: id });
