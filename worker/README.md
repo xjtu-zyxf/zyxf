@@ -62,6 +62,7 @@ QQ_APP_KEY
 - **存量数据库迁移**：
   - `migrations/001_oauth_unified_ids.sql`（执行前务必备份 D1 并确认所有管理员 GitHub 已在 `web-admin` 团队内）；
   - `migrations/002_roles_and_org.sql`（将存量 `admin` 升级为 `doc_admin`，并新增部门树、用户组织任职与审计日志表，幂等可执行）。
+  - `migrations/003_folder_sizes.sql`（新增 `folder_sizes` 文件夹子树大小汇总表并回填，幂等；需在依赖该表的 Worker 代码上线前执行）。
 - **`super_admin` 与组织架构权限**：
   - 系统角色分三档：`user`（普通用户）/ `doc_admin`（资料管理员，负责资料库文件与目录管理）/ `super_admin`（超级管理员，负责用户授权与组织架构管理）；`super_admin` 可由已有 `super_admin` 在 `/admin` 管理后台手动授权，也可配置 `GITHUB_SUPER_ADMIN_TEAM`（`wrangler.toml` 中为 `super-admin`）或 `GITHUB_SUPER_ADMIN_LOGINS`（逗号分隔）在 GitHub 登录时自动提权（常规 `web-admin` 团队校验绝不会降级已有 `super_admin`）。
   - 部门树与职务（「主任」/「部长」/「干事」）独立于系统角色存放在 `departments` + `user_org_roles`；「主任」与 `super_admin` 解耦。

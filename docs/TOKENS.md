@@ -163,7 +163,6 @@
 | `MAX_PINYIN_QUERY_LEN` | `32` | 拼音展开查询上限 |
 | `AI_SEARCH_MAX_RESULTS` | `10` | AI Search 单次检索返回的分块上限（`search.js` 使用） |
 | `MAX_UPLOAD_BYTES` | `104_857_600` (100 MB) | 单次上传体积上限 |
-| `FOLDER_BATCH_SIZE` | `50` | 递归文件夹统计分批大小 |
 | `STATS_TOP_DOWNLOADS_LIMIT` / `STATS_RECENT_LIMIT` / `STATS_TYPE_LIMIT` | `10` / `8` / `8` | 统计面板榜单与分布条数上限 |
 | `TREE_CACHE_TTL_SEC` / `STATS_CACHE_TTL_SEC` | `60` / `30` | 目录树与统计面板边缘缓存 TTL |
 | `CORS_MAX_AGE_SEC` / `DEFAULT_LOG_RETENTION_DAYS` | `86_400` / `400` | CORS 预检缓存与日志保留天数 |

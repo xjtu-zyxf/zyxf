@@ -11,7 +11,6 @@ export const AI_SEARCH_MAX_RESULTS = 10; // AI Search 单次检索最多返回�
 
 // 上传、批处理与统计榜单条数
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // Cloudflare Free/Pro 单次请求体上限 100 MB
-export const FOLDER_BATCH_SIZE = 50;
 export const STATS_TOP_DOWNLOADS_LIMIT = 10;
 export const STATS_RECENT_LIMIT = 8;
 export const STATS_TYPE_LIMIT = 8;

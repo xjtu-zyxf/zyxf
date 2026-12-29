@@ -4,6 +4,7 @@ import { dbAll, dbGet, dbRun } from '../db.js';
 import { getContentType } from '../extPolicy.js';
 import { listStorageObjects } from '../storage.js';
 import { invalidateLibraryCaches } from '../cache.js';
+import { rebuildFolderSizes } from '../folderSizes.js';
 
 const app = new Hono();
 
@@ -83,6 +84,10 @@ export async function syncBucketToD1(env) {
       await dbRun(env.DB, 'DELETE FROM files WHERE id = ?', f.id);
       removedFiles += 1;
     }
+  }
+
+  if (addedFolders > 0 || addedFiles > 0 || removedFiles > 0) {
+    await rebuildFolderSizes(env.DB);
   }
 
   return {

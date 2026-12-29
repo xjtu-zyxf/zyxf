@@ -41,6 +41,13 @@ CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id);
 CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at);
 CREATE INDEX IF NOT EXISTS idx_files_sort ON files(folder_id, sort_order);
 
+-- 文件夹子树文件累计大小（结构性写入后重建，目录读取只做普通 JOIN）
+CREATE TABLE IF NOT EXISTS folder_sizes (
+  folder_id INTEGER PRIMARY KEY,
+  size INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS download_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   file_id INTEGER,
