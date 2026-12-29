@@ -443,11 +443,12 @@ describe('Cloudflare Worker API Integration Tests', () => {
     };
     const before = Date.now();
     await scheduled({}, pruneEnv);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.ok(calls[0].sql.includes('DELETE FROM download_logs'));
     const cutoff = calls[0].params[0];
     assert.ok(cutoff <= before - 29 * 86400000 && cutoff >= before - 31 * 86400000);
     assert.ok(calls[1].sql.includes('DELETE FROM oauth_exchange_codes'));
+    assert.ok(calls[2].sql.includes('DELETE FROM account_merge_intents'));
   });
 
   test('PUT /api/files/upload streams directly to R2 binding with validation', async () => {

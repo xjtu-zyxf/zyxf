@@ -158,6 +158,7 @@ export async function scheduled(event, env) {
   const cutoff = now - retentionDays * DAY_MS;
   await dbRun(env.DB, 'DELETE FROM download_logs WHERE downloaded_at < ?', cutoff);
   await dbRun(env.DB, 'DELETE FROM oauth_exchange_codes WHERE expires_at < ?', now);
+  await dbRun(env.DB, 'DELETE FROM account_merge_intents WHERE expires_at < ?', now);
 }
 
 export { app };

@@ -8,6 +8,7 @@ import BrowsePage from './pages/BrowsePage.jsx';
 // liveline，AboutPage 依赖 framer-motion——懒加载后这些都不进首屏 chunk。
 const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
 const OAuthCallbackPage = lazy(() => import('./pages/OAuthCallbackPage.jsx'));
+const AccountMergePage = lazy(() => import('./pages/AccountMergePage.jsx'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'));
 const AboutPage = lazy(() => import('./pages/AboutPage.jsx'));
 // 公示栏：纯前端版式样例（数据在 pages/Disclosure/data.js），无重依赖，
@@ -370,6 +371,7 @@ export default function App() {
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/login" element={<AuthPage />} />
               <Route path="/auth/callback" element={<OAuthCallbackPage />} />
+              <Route path="/account/merge" element={<AccountMergePage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>

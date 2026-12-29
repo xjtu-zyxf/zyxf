@@ -259,6 +259,66 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/auth/merge/{ticket}:
+    get:
+      tags: [auth]
+      summary: 预览确认式账户合并请求（仅当前登录的目标账户可查看）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 返回当前账户与被合并账户的脱敏摘要及确认提示
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  merge:
+                    type: object
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags: [auth]
+      summary: 确认并执行账户合并（一次性消费票据，合并后签发新 auth_code）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 合并成功，返回用于刷新当前会话的一次性 auth_code
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  auth_code:
+                    type: string
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/folders/tree:
     get:
       tags: [folders]
