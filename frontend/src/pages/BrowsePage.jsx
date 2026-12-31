@@ -256,7 +256,7 @@ export default function BrowsePage() {
   const trail = data?.breadcrumbs ?? data?.breadcrumb ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       {/* 工具栏这一行在侧栏收起时要让开左上角的「展开侧边栏」浮动按钮（x=2~30）。
           留 32px 让搜索胶囊左缘落在 x=32，于是两侧间距相等：
             页面左缘 → 按钮左缘 = 2px，按钮宽 28px → 右缘 30px，再到胶囊左缘 32px = 2px。
@@ -265,7 +265,7 @@ export default function BrowsePage() {
           缩进只给工具栏：给整列会让文件列表一起右移、左侧空出一条。 */}
       {/* 宽屏左侧收起时让开展开按钮（32px，与侧栏 320ms 同步过渡避免搜索框文字突变）；
           右侧让开固定「菜单」开关按钮（112px），文件列表本体则继续铺满整行。 */}
-      <div className="flex w-full items-center gap-2 lg:pr-[112px] lg:transition-[padding-left] lg:duration-panel lg:ease-out-ui [.app-theme[data-sidebar='collapsed']_&]:lg:pl-[32px]">
+      <div className={`${isAdmin ? 'flex' : 'hidden lg:flex'} w-full items-center gap-2 lg:pr-[112px] lg:transition-[padding-left] lg:duration-panel lg:ease-out-ui [.app-theme[data-sidebar='collapsed']_&]:lg:pl-[32px]`}>
         <div className="hidden lg:block min-w-0 flex-1">
           <SearchBar className="w-full max-w-none" />
         </div>
