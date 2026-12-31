@@ -1,10 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import StaggeredMenu from '../components/StaggeredMenu.jsx';
 import { __resetStarsForTest } from '../components/GithubStarButton.jsx';
 import i18n from '../i18n/index.js';
-import { THEME_KEY } from '../ui.js';
 
 // 折叠菜单的按钮文字（打开菜单 / 关闭菜单）来自 t()。它被存进 useState 初值、
 // 之后仅由开合动画重建，因此语言切换时必须有一个 effect 把它拉回当前语言——
@@ -37,9 +36,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  localStorage.removeItem(THEME_KEY);
   localStorage.removeItem('zyxf_lang');
-  document.documentElement.removeAttribute('data-theme');
   await i18n.changeLanguage('zh');
   vi.unstubAllGlobals();
 });
@@ -206,63 +203,16 @@ describe('StaggeredMenu 关闭后悬停开关文字不复位（BUG-110）', () =
   }, 15000);
 });
 
-describe('StaggeredMenu 主题与语言分段切换控件（无设置弹窗）', () => {
-  test('底部账号栏不再渲染设置按钮', () => {
-    renderMenu();
-    expect(document.querySelector('[aria-label="设置"]')).toBeNull();
+describe('StaggeredMenu 官方渠道区不再内嵌主题与语言分段控件', () => {
+  test('无官方渠道时不渲染主题或语言切换控件与空底部容器', () => {
+    const { container } = renderMenu();
+    expect(container.querySelector('.sm-panel-bottom')).toBeNull();
+    expect(container.querySelector('.sm-seg')).toBeNull();
+    expect(container.querySelector('.sm-prefs')).toBeNull();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
   });
 
-  test('主题分段控件可直达亮色 / 暗色 / 跟随系统，同步 aria-checked、data-theme 与 localStorage', async () => {
-    renderMenu();
-    fireEvent.click(document.querySelector('.sm-toggle'));
-    const panel = document.getElementById('staggered-menu-panel');
-    await waitFor(() => expect(panel.hasAttribute('inert')).toBe(false));
-
-    const sysRadio = screen.getByRole('radio', { name: '跟随系统' });
-    const darkRadio = screen.getByRole('radio', { name: '暗色' });
-    const lightRadio = screen.getByRole('radio', { name: '亮色' });
-    expect(sysRadio).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(darkRadio);
-    expect(darkRadio).toHaveAttribute('aria-checked', 'true');
-    expect(sysRadio).toHaveAttribute('aria-checked', 'false');
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-
-    fireEvent.click(lightRadio);
-    expect(lightRadio).toHaveAttribute('aria-checked', 'true');
-    expect(localStorage.getItem(THEME_KEY)).toBe('light');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-
-    fireEvent.click(sysRadio);
-    expect(sysRadio).toHaveAttribute('aria-checked', 'true');
-    expect(localStorage.getItem(THEME_KEY)).toBe('system');
-  });
-
-  test('语言分段控件可直达简体中文与 English，同步 aria-checked 与 <html lang>', async () => {
-    renderMenu();
-    fireEvent.click(document.querySelector('.sm-toggle'));
-    const panel = document.getElementById('staggered-menu-panel');
-    await waitFor(() => expect(panel.hasAttribute('inert')).toBe(false));
-
-    const zhRadio = screen.getByRole('radio', { name: '简体中文' });
-    const enRadio = screen.getByRole('radio', { name: 'English' });
-    expect(zhRadio).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(enRadio);
-    await waitFor(() => expect(i18n.language).toBe('en'));
-    expect(enRadio).toHaveAttribute('aria-checked', 'true');
-    expect(localStorage.getItem('zyxf_lang')).toBe('en');
-    expect(document.documentElement.lang).toBe('en');
-
-    fireEvent.click(zhRadio);
-    await waitFor(() => expect(i18n.language).toBe('zh'));
-    expect(zhRadio).toHaveAttribute('aria-checked', 'true');
-    expect(localStorage.getItem('zyxf_lang')).toBe('zh');
-    expect(document.documentElement.lang).toBe('zh-CN');
-  });
-
-  test('展示官方渠道时，标题、主题滑块与语言滑块在同一行均匀分布', () => {
+  test('展示官方渠道时仅渲染标题与渠道链接，不渲染主题或语言分段控件', () => {
     const { container } = render(
       <MemoryRouter>
         <StaggeredMenu
@@ -273,11 +223,12 @@ describe('StaggeredMenu 主题与语言分段切换控件（无设置弹窗）',
         />
       </MemoryRouter>
     );
-    const head = container.querySelector('.sm-socials-head');
-    expect(head).not.toBeNull();
-    expect(head.querySelector('.sm-socials-title')).toHaveTextContent('官方渠道');
-    expect(head.querySelector('.sm-seg--3')).not.toBeNull();
-    expect(head.querySelector('.sm-seg--2')).not.toBeNull();
+    const socials = container.querySelector('.sm-socials');
+    expect(socials).not.toBeNull();
+    expect(socials.querySelector('.sm-socials-title')).toHaveTextContent('官方渠道');
+    expect(socials.querySelector('.sm-seg')).toBeNull();
+    expect(socials.querySelector('.sm-prefs')).toBeNull();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
   });
 
   test('GithubStarButton 挂载时不阻塞同步请求，而在页面空闲时于后台拉取星标数', async () => {

@@ -184,20 +184,33 @@ describe('folder_sizes persisted folder subtree sizes', () => {
     seedLibrary(sqlite);
     const db = createD1(sqlite);
     await rebuildFolderSizes(db);
-    const env = makeEnv(db);
+    const deletedR2 = [];
+    const env = makeEnv(db, {
+      BUCKET: {
+        async put() { return { size: 12 }; },
+        async get() { return { body: new Uint8Array(0), httpMetadata: {}, customMetadata: {} }; },
+        async delete(keyOrKeys) {
+          if (Array.isArray(keyOrKeys)) deletedR2.push(...keyOrKeys);
+          else deletedR2.push(keyOrKeys);
+        },
+        async list() { return { objects: [], truncated: false }; },
+      },
+    });
     const token = await makeAdminToken();
     const authHeaders = { Authorization: `Bearer ${token}` };
 
-    // 上传到 C：C +12 → B/A 同步增加
+    // 上传到 C：C +12 → B/A 同步增加，且使用不可变 UUID 对象键
     const uploadRes = await app.request(
       '/api/files/upload?filename=new.pdf&folder_id=3&size=12',
       { method: 'PUT', headers: authHeaders, body: new Uint8Array(12) },
       env
     );
     assert.equal(uploadRes.status, 201);
+    const uploaded = await uploadRes.json();
+    assert.match(uploaded.oss_key, /^zyxf\/obj\/[0-9a-f-]{36}\.pdf$/);
     assert.deepEqual(readSizes(sqlite), { 1: 72, 2: 62, 3: 42, 4: 45, 5: 5 });
 
-    // 文件从 B 移到 D：B/A 减少 20，D 增加 20
+    // 文件从 B 移到 D：B/A 减少 20，D 增加 20，旧语义 oss_key 原地保留不搬迁
     const moveFileRes = await app.request(
       '/api/files/11',
       {
@@ -208,6 +221,8 @@ describe('folder_sizes persisted folder subtree sizes', () => {
       env
     );
     assert.equal(moveFileRes.status, 200);
+    const movedFile = await moveFileRes.json();
+    assert.equal(movedFile.oss_key, 'zyxf/A/B/b.pdf');
     assert.deepEqual(readSizes(sqlite), { 1: 52, 2: 42, 3: 42, 4: 65, 5: 5 });
 
     // 文件夹 E 从 D 移到 A：E 的 5 从 D 移到 A
@@ -223,7 +238,7 @@ describe('folder_sizes persisted folder subtree sizes', () => {
     assert.equal(moveFolderRes.status, 200);
     assert.deepEqual(readSizes(sqlite), { 1: 57, 2: 42, 3: 42, 4: 60, 5: 5 });
 
-    // 删除文件后同步更新
+    // 删除文件后同步更新并删除 R2 对象
     const delFileRes = await app.request(
       '/api/files/10',
       { method: 'DELETE', headers: authHeaders },
@@ -231,8 +246,9 @@ describe('folder_sizes persisted folder subtree sizes', () => {
     );
     assert.equal(delFileRes.status, 200);
     assert.deepEqual(readSizes(sqlite), { 1: 27, 2: 12, 3: 12, 4: 60, 5: 5 });
+    assert.ok(deletedR2.includes('zyxf/A/B/C/c.pdf'));
 
-    // 删除文件夹 B 及其子树 C 后，只剩余存续文件夹且祖先 A 已扣减
+    // 删除文件夹 B 及其子树 C 后，只剩余存续文件夹且祖先 A 已扣减，同时删除子树 R2 对象
     const delFolderRes = await app.request(
       '/api/folders/2',
       { method: 'DELETE', headers: authHeaders },
@@ -240,5 +256,6 @@ describe('folder_sizes persisted folder subtree sizes', () => {
     );
     assert.equal(delFolderRes.status, 200);
     assert.deepEqual(readSizes(sqlite), { 1: 15, 4: 60, 5: 5 });
+    assert.ok(deletedR2.includes(uploaded.oss_key));
   });
 });

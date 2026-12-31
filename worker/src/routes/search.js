@@ -2,9 +2,25 @@ import { Hono } from 'hono';
 import { dbAll } from '../db.js';
 import { matchScore } from '../searchMatch.js';
 import { logError } from '../logger.js';
-import { AI_SEARCH_MAX_RESULTS, MAX_QUERY_LEN, PATH_PENALTY } from '../constants.js';
+import { readEdgeJson, writeEdgeJson } from '../cache.js';
+import { AI_SEARCH_MAX_RESULTS, MAX_QUERY_LEN, PATH_PENALTY, TREE_CACHE_TTL_SEC } from '../constants.js';
 
 const app = new Hono();
+const SEARCH_INDEX_CACHE_PATH = '/__internal/search_index';
+
+async function loadSearchIndex(c) {
+  const cached = await readEdgeJson(c, SEARCH_INDEX_CACHE_PATH);
+  if (cached && Array.isArray(cached.folders) && Array.isArray(cached.files)) {
+    return cached;
+  }
+  const [folders, files] = await Promise.all([
+    dbAll(c.env.DB, 'SELECT id, name, parent_id, created_at FROM folders'),
+    dbAll(c.env.DB, 'SELECT id, name, folder_id, size, ext, created_at FROM files'),
+  ]);
+  const snapshot = { folders, files };
+  await writeEdgeJson(c, SEARCH_INDEX_CACHE_PATH, snapshot, TREE_CACHE_TTL_SEC);
+  return snapshot;
+}
 
 function buildFolderPaths(folders) {
   const byId = new Map(folders.map((f) => [f.id, f]));
@@ -41,10 +57,7 @@ app.get('/', async (c) => {
     return c.json({ folders: [], files: [], truncated: false, total: 0 });
   }
 
-  const [folders, files] = await Promise.all([
-    dbAll(c.env.DB, 'SELECT id, name, parent_id, created_at FROM folders'),
-    dbAll(c.env.DB, 'SELECT id, name, folder_id, size, ext, created_at FROM files'),
-  ]);
+  const { folders, files } = await loadSearchIndex(c);
 
   const folderPaths = buildFolderPaths(folders);
 
@@ -119,6 +132,7 @@ app.get('/ai', async (c) => {
   const keys = [];
   const seen = new Set();
   for (const chunk of Array.isArray(result?.chunks) ? result.chunks : []) {
+    if (keys.length >= AI_SEARCH_MAX_RESULTS) break;
     const key = chunk?.item?.key;
     if (typeof key === 'string' && key && !seen.has(key)) {
       seen.add(key);

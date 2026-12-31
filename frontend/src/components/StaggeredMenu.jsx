@@ -3,10 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import { useClickOutside } from '../hooks/useClickOutside.js';
-import useTheme from '../hooks/useTheme.js';
-import useLocale from '../hooks/useLocale.js';
 import GithubStarButton from './GithubStarButton.jsx';
-import PrefsRow, { LocaleSwitch, ThemeSwitch } from './StaggeredMenu/PrefsRow.jsx';
 import AccountBar from './StaggeredMenu/AccountBar.jsx';
 import './StaggeredMenu.css';
 
@@ -46,13 +43,11 @@ function resetPanelContent(g, panel) {
   }
   const socialTitle = panel.querySelector('.sm-socials-title');
   if (socialTitle) g.set(socialTitle, { opacity: 0 });
-  const prefBtns = Array.from(panel.querySelectorAll('.sm-seg'));
-  if (prefBtns.length) g.set(prefBtns, { y: 12, opacity: 0 });
   const socialLinks = Array.from(panel.querySelectorAll('.sm-socials-link'));
   if (socialLinks.length) g.set(socialLinks, { y: 25, opacity: 0 });
   const accountCard = panel.querySelector('.sm-account-card');
   if (accountCard) g.set(accountCard, { y: 25, opacity: 0 });
-  return { itemEls, numberEls, prefBtns, socialTitle, socialLinks, accountCard };
+  return { itemEls, numberEls, socialTitle, socialLinks, accountCard };
 }
 
 // Pre-layer band colors: up to 4 accent colors (fallback pair); with 3+ the
@@ -86,8 +81,6 @@ const StaggeredMenu = forwardRef(function StaggeredMenu(
   ref
 ) {
   const { t } = useTranslation();
-  const { theme, setTheme } = useTheme();
-  const { locale, setLocale } = useLocale();
   const [open, setOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const openRef = useRef(false);
@@ -222,7 +215,7 @@ const StaggeredMenu = forwardRef(function StaggeredMenu(
       closeTweenRef.current = null;
     }
 
-    const { itemEls, numberEls, prefBtns, socialTitle, socialLinks, accountCard } = resetPanelContent(g, panel);
+    const { itemEls, numberEls, socialTitle, socialLinks, accountCard } = resetPanelContent(g, panel);
 
     const offscreen = position === 'left' ? -100 : 100;
     const layerStates = layers.map(el => ({ el, start: offscreen }));
@@ -288,22 +281,6 @@ const StaggeredMenu = forwardRef(function StaggeredMenu(
     }
 
     const socialsStart = panelInsertTime + panelDuration * 0.4;
-    if (prefBtns.length) {
-      tl.to(
-        prefBtns,
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.5,
-          ease: 'power3.out',
-          stagger: { each: 0.06, from: 'start' },
-          onComplete: () => {
-            g.set(prefBtns, { clearProps: 'all' });
-          }
-        },
-        Math.max(0, socialsStart - 0.04)
-      );
-    }
     if (socialTitle) {
       tl.to(
         socialTitle,
@@ -638,14 +615,10 @@ const StaggeredMenu = forwardRef(function StaggeredMenu(
               </li>
             )}
           </ul>
-          <div className="sm-panel-bottom">
-            {displaySocials && socialItems && socialItems.length > 0 ? (
+          {displaySocials && socialItems && socialItems.length > 0 && (
+            <div className="sm-panel-bottom">
               <div className="sm-socials" aria-label={t('menu.officialChannels')}>
-                <div className="sm-socials-head">
-                  <h3 className="sm-socials-title">{t('menu.officialChannels')}</h3>
-                  <ThemeSwitch theme={theme} setTheme={setTheme} />
-                  <LocaleSwitch locale={locale} setLocale={setLocale} />
-                </div>
+                <h3 className="sm-socials-title">{t('menu.officialChannels')}</h3>
                 <ul className="sm-socials-list" role="list">
                   {socialItems.map((s, i) => (
                     <li key={s.label + i} className="sm-socials-item">
@@ -656,15 +629,8 @@ const StaggeredMenu = forwardRef(function StaggeredMenu(
                   ))}
                 </ul>
               </div>
-            ) : (
-              <PrefsRow
-                theme={theme}
-                setTheme={setTheme}
-                locale={locale}
-                setLocale={setLocale}
-              />
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <AccountBar

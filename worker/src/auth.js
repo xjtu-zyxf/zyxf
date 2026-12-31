@@ -94,11 +94,35 @@ export async function verifyToken(token, secret) {
   }
 }
 
+function isPublicReadRequest(c) {
+  const method = c.req.method;
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  const path = c.req.path;
+  if (path === '/health' || path === '/api/health' || path === '/' || path.startsWith('/folder/')) {
+    return true;
+  }
+  return (
+    path === '/api/folders/tree' ||
+    /^\/api\/folders\/[^/]+\/contents$/.test(path) ||
+    path === '/api/stats' ||
+    path.startsWith('/api/stats/') ||
+    path === '/api/search' ||
+    path.startsWith('/api/search/') ||
+    /^\/api\/files\/[^/]+\/(?:url|raw(?:\/[^/]+)?)$/.test(path)
+  );
+}
+
 /**
  * 校验用户中间件：解析 Authorization: Bearer <token>
- * 回查 D1 校验 token_epoch（权限变更或撤销后旧 token 即刻失效）
+ * 回查 D1 校验 token_epoch（权限变更或撤销后旧 token 即刻失效）；
+ * 公开只读接口不依赖用户身份，直接跳过 D1 查询以节省延迟与读额度。
  */
 export async function authMiddleware(c, next) {
+  if (isPublicReadRequest(c)) {
+    c.set('user', null);
+    return await next();
+  }
+
   const authHeader = c.req.header('authorization') || '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match) {

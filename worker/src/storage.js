@@ -10,6 +10,22 @@ export function encodeKey(key) {
   return String(key).split('/').map(encodeURIComponent).join('/');
 }
 
+/**
+ * 不可变对象存储前缀（如 `zyxf/obj/`）。
+ * 新上传文件均落在此前缀下，以 UUID 作为永久句柄，与 D1 中的展示名和目录结构解耦；
+ * syncBucketToD1 跳过该前缀的新增发现，但仍校验已入库记录是否存在。
+ */
+export function getImmutableObjectPrefix(prefix = 'zyxf/') {
+  const cleanPrefix = (prefix || '').replace(/^\/+|\/+$/g, '');
+  return cleanPrefix ? `${cleanPrefix}/obj/` : 'obj/';
+}
+
+export function buildImmutableObjectKey(ext = '', prefix = 'zyxf/') {
+  const cleanExt = String(ext || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  const suffix = cleanExt ? `.${cleanExt}` : '';
+  return `${getImmutableObjectPrefix(prefix)}${crypto.randomUUID()}${suffix}`;
+}
+
 export function buildFileDownloadUrl(key, env, fileId) {
   const base = getPublicBase(env);
   if (!base) {
@@ -33,11 +49,28 @@ export async function putStorageObject(key, body, env, { contentType } = {}) {
 }
 
 /**
- * 删除对象
+ * 删除单个对象
  */
 export async function deleteStorageObject(key, env) {
-  if (env.BUCKET) {
+  if (env.BUCKET && key) {
     await env.BUCKET.delete(key);
+  }
+}
+
+/**
+ * 批量删除对象（R2 原生单批上限 1000，这里按 500 分片；单 key 直接走字符串调用兼容测试 mock）
+ */
+export async function deleteStorageObjects(keys, env) {
+  if (!env.BUCKET) return;
+  const unique = [...new Set((Array.isArray(keys) ? keys : []).filter(Boolean))];
+  if (!unique.length) return;
+  if (unique.length === 1) {
+    await env.BUCKET.delete(unique[0]);
+    return;
+  }
+  const BATCH_SIZE = 500;
+  for (let i = 0; i < unique.length; i += BATCH_SIZE) {
+    await env.BUCKET.delete(unique.slice(i, i + BATCH_SIZE));
   }
 }
 
