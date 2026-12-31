@@ -39,6 +39,9 @@ export default function SearchBar({ className = '' }) {
   );
   const err = searchError ? errMsg(searchError, t('search.failed')) : '';
   const hasQuery = q.trim().length > 0;
+  // 防抖等待期（q !== debouncedQ）useResource 的 enabled 为 false、loading 会回到 false，
+  // 因此必须并入 isPending，避免输入瞬间误闪「无匹配结果」。
+  const isPending = hasQuery && (loading || q !== debouncedQ);
 
   const onChange = (e) => {
     const v = e.target.value;
@@ -208,10 +211,10 @@ export default function SearchBar({ className = '' }) {
           <button
             type="button"
             onClick={clear}
-            aria-label={loading ? t('search.loadingAria') : t('search.clear')}
+            aria-label={isPending ? t('search.loadingAria') : t('search.clear')}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink"
           >
-            {loading ? (
+            {isPending ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <X className="w-4 h-4" />
@@ -262,8 +265,8 @@ export default function SearchBar({ className = '' }) {
                 </button>
               </div>
             ) : total === 0 ? (
-              // 请求在途时先不落「无匹配结果」——防抖 + 往返期间那句话会闪一下。
-              loading ? null : (
+              // 防抖等待期与请求在途时都先不落「无匹配结果」，避免瞬时误闪。
+              isPending ? null : (
                 <div className="px-4 py-6 text-center text-sm text-ink-2">
                   {t('search.noResult')}
                 </div>

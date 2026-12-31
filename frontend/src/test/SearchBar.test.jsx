@@ -64,6 +64,18 @@ describe('SearchBar 失败路径', () => {
     await waitFor(() => expect(screen.getByText('无匹配结果')).toBeInTheDocument());
   });
 
+  test('防抖等待期与请求在途期不闪「无匹配结果」', async () => {
+    searchMock.mockResolvedValueOnce({ folders: [], files: [] });
+    renderBar();
+
+    fireEvent.change(input(), { target: { value: '线代' } });
+    // 防抖尚未结束：q !== debouncedQ，此时不应误闪「无匹配结果」
+    expect(screen.queryByText('无匹配结果')).toBeNull();
+
+    await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText('无匹配结果')).toBeInTheDocument());
+  });
+
   test('请求在途/完成后清除按钮仍可点（aria-label 不被 loading 覆盖）', async () => {
     searchMock.mockResolvedValue({ folders: [], files: [] });
     renderBar();
