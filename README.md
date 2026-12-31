@@ -13,7 +13,7 @@
 - **全格式在线查看**：各预览器按需独立 `lazy()` 拆包，支持同目录上/下一份切换与快捷键；PDF 桌面端走浏览器原生阅读器、移动端（含 iOS Safari / 微信内嵌）自动按需切 PDF.js（Range 分片 + CJK CMap）；文本/代码/Markdown（30+ 种格式）支持 `Range` 前 512 KB 局部拉取、UTF-8/GB18030 截断边界安全解码、Markdown 安全渲染切换与轻量语法高亮；图片支持非被动滚轮缩放、移动端双指捏合与双击放大、快捷键；音视频支持 `Range` 分片与元数据预加载；Office（Word / PPT / Excel）基于 `embed.aspx` 并配 10s 软超时兜底与按需纯前端本地回退（`.docx` / `.xlsx` / `.csv`）；`.zip` 支持 Range 读取 Central Directory 无整包下载预览目录树；其余压缩包及不可预览文件提示安全下载
 - **下载**：点击条目打开浮层或直接下载；客户端请求 `/api/files/:id/url?download=1` 完成下载记账后，由 `dl.zyxf.top` R2 自定义域边缘直出（未配公共下载域时回落同源 `/api/files/:id/raw`）
 - **知识图谱**：按目录连接关系的力导向图，点击节点跳转文件夹或打开文件浮层，支持全库视图与当前文件夹邻域放大
-- **统计面板**（`/dashboard`）：近一年 GitHub 式下载热力图、文件类型分布、下载 / 占用排行、今日上传下载动态与累计下载量；Worker 侧对目录树（60s）与统计数据（30s）接入 **Cloudflare Cache API（`caches.default`）**，写路径主动失效，并每天定时清理超过保留期的 `download_logs`
+- **统计面板**（`/dashboard`）：近一年 GitHub 式下载热力图、文件类型分布、下载 / 占用排行、今日上传下载动态与累计下载量（按东八区 `UTC+8` 对齐自然日）；Worker 侧对目录树 / 目录内容 / 搜索快照（60s）与统计数据（30s）接入 **Cloudflare Cache API（`caches.default`）**，通过 `library_version` 在写路径一键失效，并每天定时清理超过保留期的 `download_logs`
 - **权限模型**：支持账号密码登录与 **GitHub OAuth 登录**（仅申请只读 `read:user user:email read:org`）；登录时自动校验账号是否属于 `xjtu-zyxf` 组织的 `web-admin` Team（`state === "active"`），符合则自动授予网站 `admin` 权限（可新建文件夹、上传、删除、改名、移动、排序），否则为只读 `user`；该 Team 不绑定仓库写权限，因此不会赋予修改 GitHub 仓库的权限
 
 ## 技术栈
@@ -71,7 +71,7 @@ zyxf/
 ├── worker/                # Cloudflare Worker 后端（Hono + Static Assets + D1 + R2 + AI Search）
 │   ├── src/
 │   │   ├── index.js       # 入口：CORS / 安全头 / 认证中间件 / Cron 日志清理 / Static Assets 兜底
-│   │   ├── cache.js       # Cloudflare Cache API 封装（tree 60s / stats 30s，写路径失效）
+│   │   ├── cache.js       # Cloudflare Cache API 封装（tree/contents/search 60s，stats 30s，版本号失效）
 │   │   ├── db.js / auth.js / storage.js   # D1 查询、WebCrypto JWT/scrypt、R2 预签名/对象管理
 │   │   ├── searchMatch.js # 搜索匹配纯函数（前缀 / 子串 / 汉字缩写 / 拼音）
 │   │   ├── extPolicy.js   # 扩展名白名单与安全下载策略（前端经 @worker 别名复用）

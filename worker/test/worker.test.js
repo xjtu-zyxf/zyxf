@@ -473,12 +473,20 @@ describe('Cloudflare Worker API Integration Tests', () => {
       },
       DB: {
         async batch(stmts) {
-          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+          const results = [];
+          for (const stmt of stmts) results.push(await stmt.run());
+          return results;
         },
         prepare(sql) {
           return {
             bind() {
               return this;
+            },
+            async all() {
+              if (sql.includes('WITH RECURSIVE anc')) {
+                return { results: [{ id: 1 }] };
+              }
+              return { results: [] };
             },
             async first() {
               if (sql.includes('FROM users')) {
@@ -541,10 +549,10 @@ describe('Cloudflare Worker API Integration Tests', () => {
     assert.equal(okRes.status, 201);
     const created = await okRes.json();
     assert.equal(created.id, 42);
-    assert.equal(created.oss_key, 'zyxf/高数/新讲义.pdf');
+    assert.match(created.oss_key, /^zyxf\/obj\/[0-9a-f-]{36}\.pdf$/);
     assert.equal(created.size, 12);
     assert.equal(putCalls.length, 1);
-    assert.equal(putCalls[0].key, 'zyxf/高数/新讲义.pdf');
+    assert.equal(putCalls[0].key, created.oss_key);
     assert.equal(putCalls[0].options?.httpMetadata?.contentType, 'application/pdf');
     assert.equal(deletedKeys.length, 0);
   });
@@ -569,12 +577,20 @@ describe('Cloudflare Worker API Integration Tests', () => {
       },
       DB: {
         async batch(stmts) {
-          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+          const results = [];
+          for (const stmt of stmts) results.push(await stmt.run());
+          return results;
         },
         prepare(sql) {
           return {
             bind() {
               return this;
+            },
+            async all() {
+              if (sql.includes('WITH RECURSIVE anc')) {
+                return { results: [{ id: 1 }] };
+              }
+              return { results: [] };
             },
             async first() {
               if (sql.includes('FROM users')) {
@@ -602,7 +618,10 @@ describe('Cloudflare Worker API Integration Tests', () => {
       failEnv
     );
     assert.equal(res.status, 500);
-    assert.deepEqual(deletedKeys, ['zyxf/高数/rollback.pdf']);
+    const errBody = await res.json();
+    assert.equal(errBody.error, '内部服务器错误');
+    assert.equal(deletedKeys.length, 1);
+    assert.match(deletedKeys[0], /^zyxf\/obj\/[0-9a-f-]{36}\.pdf$/);
   });
 
   test('POST /api/sync rejects anonymous (401) and non-admin (403)', async () => {
@@ -651,7 +670,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
       },
       DB: {
         async batch(stmts) {
-          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+          const results = [];
+          for (const stmt of stmts) results.push(await stmt.run());
+          return results;
         },
         prepare(sql) {
           return {
@@ -859,7 +880,9 @@ describe('Cloudflare Worker API Integration Tests', () => {
       },
       DB: {
         async batch(stmts) {
-          return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
+          const results = [];
+          for (const stmt of stmts) results.push(await stmt.run());
+          return results;
         },
         prepare(sql) {
           let bound = [];
@@ -889,6 +912,170 @@ describe('Cloudflare Worker API Integration Tests', () => {
     );
     assert.equal(res.status, 200);
     assert.deepEqual(insertedMimes, ['text/plain; charset=utf-8', 'image/png']);
+  });
+
+  test('POST /api/sync skips immutable obj/ prefix for discovery but preserves existing UUID rows', async () => {
+    const token = await signToken(
+      { id: 1, username: 'admin', role: 'doc_admin', epoch: 0 },
+      mockEnv.JWT_SECRET
+    );
+    const uuidKey = 'zyxf/obj/11111111-1111-4111-8111-111111111111.pdf';
+    const orphanUuidKey = 'zyxf/obj/22222222-2222-4222-8222-222222222222.pdf';
+    const runSqls = [];
+    const env = {
+      ...mockEnv,
+      R2_KEY_PREFIX: 'zyxf/',
+      BUCKET: {
+        async list() {
+          return {
+            objects: [
+              { key: uuidKey, size: 100, uploaded: new Date() },
+              { key: orphanUuidKey, size: 200, uploaded: new Date() },
+            ],
+            truncated: false,
+          };
+        },
+      },
+      DB: {
+        async batch(stmts) {
+          const results = [];
+          for (const stmt of stmts) results.push(await stmt.run());
+          return results;
+        },
+        prepare(sql) {
+          return {
+            bind() { return this; },
+            async all() {
+              if (sql.includes('FROM files')) {
+                return { results: [{ id: 10, folder_id: null, name: 'uuid.pdf', oss_key: uuidKey }] };
+              }
+              return { results: [] };
+            },
+            async first() {
+              if (sql.includes('FROM users')) {
+                return { id: 1, username: 'admin', role: 'doc_admin', token_epoch: 0 };
+              }
+              return null;
+            },
+            async run() {
+              runSqls.push(sql);
+              return { meta: { changes: 1, last_row_id: 1 } };
+            },
+          };
+        },
+      },
+    };
+    const res = await app.request(
+      '/api/sync',
+      { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.added.folders, 0);
+    assert.equal(body.added.files, 0);
+    assert.equal(body.removed.files, 0);
+    assert.equal(runSqls.length, 0);
+  });
+
+  test('PATCH /api/files/:id rejects disallowed extensions and preserves existing oss_key', async () => {
+    const token = await signToken(
+      { id: 1, username: 'admin', role: 'doc_admin', epoch: 0 },
+      mockEnv.JWT_SECRET
+    );
+    let copyCalled = false;
+    const env = {
+      ...mockEnv,
+      BUCKET: {
+        ...mockEnv.BUCKET,
+        async get() {
+          copyCalled = true;
+          return { body: new Uint8Array(0), httpMetadata: {}, customMetadata: {} };
+        },
+      },
+      DB: {
+        ...mockEnv.DB,
+        prepare(sql) {
+          return {
+            bind() { return this; },
+            async all() { return { results: [] }; },
+            async first() {
+              if (sql.includes('FROM users')) {
+                return { id: 1, role: 'doc_admin', display_name: 'Admin', token_epoch: 0 };
+              }
+              if (sql.includes('AND id !=')) return null;
+              if (sql.includes('FROM files')) {
+                return { id: 10, folder_id: 1, name: '高数讲义.pdf', oss_key: 'zyxf/高数/高数讲义.pdf', ext: 'pdf', size: 1024 };
+              }
+              return { id: 1, name: '高数', parent_id: null };
+            },
+            async run() { return { meta: { changes: 1, last_row_id: 10 } }; },
+          };
+        },
+      },
+    };
+
+    const blocked = await app.request(
+      '/api/files/10',
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'shell.exe' }),
+      },
+      env
+    );
+    assert.equal(blocked.status, 400);
+
+    const renamed = await app.request(
+      '/api/files/10',
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: '新名称.pdf' }),
+      },
+      env
+    );
+    assert.equal(renamed.status, 200);
+    const body = await renamed.json();
+    assert.equal(body.name, '新名称.pdf');
+    assert.equal(body.oss_key, 'zyxf/高数/高数讲义.pdf');
+    assert.equal(copyCalled, false);
+  });
+
+  test('Public read routes skip D1 user lookup even when Authorization header is present', async () => {
+    const token = await signToken(
+      { id: 'usr_1', role: 'doc_admin', token_epoch: 0 },
+      mockEnv.JWT_SECRET
+    );
+    let userLookupCount = 0;
+    const env = {
+      ...mockEnv,
+      DB: {
+        ...mockEnv.DB,
+        prepare(sql) {
+          if (sql.includes('FROM users')) userLookupCount += 1;
+          return mockEnv.DB.prepare(sql);
+        },
+      },
+    };
+    const res = await app.request(
+      '/api/folders/tree',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    assert.equal(res.status, 200);
+    assert.equal(userLookupCount, 0);
+  });
+
+  test('GET /api/stats aligns daily series buckets to UTC+8 midnight', async () => {
+    const res = await app.request('/api/stats?range=7', {}, mockEnv);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.series.length, 7);
+    const CST_OFFSET_MS = 8 * 3600 * 1000;
+    for (const point of body.series) {
+      assert.equal((point.ts + CST_OFFSET_MS) % 86_400_000, 0);
+    }
   });
 
   test('POST /api/files/preview-events validates payload and returns 204', async () => {

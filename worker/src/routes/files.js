@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
-import { dbGet, dbRun } from '../db.js';
+import { dbBatch, dbGet, dbRun } from '../db.js';
 import { requireAdmin } from '../auth.js';
 import { getContentType, isExtAllowed, normalizeExt, shouldForceDownload } from '../extPolicy.js';
 import {
   buildFileDownloadUrl,
-  copyStorageObject,
+  buildImmutableObjectKey,
   deleteStorageObject,
   getPublicBase,
   putStorageObject,
@@ -12,7 +12,12 @@ import {
 import { invalidateLibraryCaches } from '../cache.js';
 import { MAX_UPLOAD_BYTES } from '../constants.js';
 import { logWarn } from '../logger.js';
-import { rebuildFolderSizes } from '../folderSizes.js';
+import {
+  buildFileSizeDeltaFromQueryStatements,
+  buildFolderSizeDeltaStatements,
+  diffAncestorSets,
+  getAncestorFolderIds,
+} from '../folderSizes.js';
 
 const app = new Hono();
 
@@ -83,33 +88,6 @@ function resolveResponseRange(parsed, objRange, totalSize) {
   return null;
 }
 
-// 辅助：获取对象存储 Key
-async function calculateObjectKey(d1, folderId, filename, prefix = 'zyxf/') {
-  // eslint-disable-next-line no-control-regex
-  const cleanSeg = (s) => String(s || '').normalize('NFC').replace(/[\\/\u0000-\u001f\u007f]/g, '-').trim().replace(/^\.+$/, '_');
-  const cleanPrefix = (prefix || '').replace(/^\/+|\/+$/g, '');
-  const parts = cleanPrefix ? [cleanPrefix] : [];
-
-  if (folderId) {
-    const chain = [];
-    let curr = await dbGet(d1, 'SELECT id, name, parent_id FROM folders WHERE id = ?', folderId);
-    const seen = new Set();
-    while (curr && !seen.has(curr.id)) {
-      seen.add(curr.id);
-      chain.unshift(cleanSeg(curr.name));
-      if (curr.parent_id) {
-        curr = await dbGet(d1, 'SELECT id, name, parent_id FROM folders WHERE id = ?', curr.parent_id);
-      } else {
-        break;
-      }
-    }
-    parts.push(...chain);
-  }
-
-  parts.push(cleanSeg(filename));
-  return parts.join('/');
-}
-
 function parseOptionalFolderId(raw) {
   if (raw === null || raw === undefined || raw === 0 || raw === '0' || raw === '') {
     return null;
@@ -160,10 +138,7 @@ app.put('/upload', requireAdmin, async (c) => {
   if (dupName) return c.json({ error: '此文件夹中已存在同名文件' }, 409);
 
   const prefix = c.env.R2_KEY_PREFIX || 'zyxf/';
-  const key = await calculateObjectKey(c.env.DB, folderId, filename, prefix);
-
-  const dupKey = await dbGet(c.env.DB, 'SELECT id FROM files WHERE oss_key = ?', key);
-  if (dupKey) return c.json({ error: '此文件夹中已存在同名文件' }, 409);
+  const key = buildImmutableObjectKey(ext, prefix);
 
   const contentType = getContentType(ext);
   const putResult = await putStorageObject(key, c.req.raw.body, c.env, { contentType });
@@ -174,22 +149,16 @@ app.put('/upload', requireAdmin, async (c) => {
 
   let newId;
   try {
-    const res = await dbRun(
-      c.env.DB,
-      `INSERT INTO files (folder_id, name, oss_key, size, mime_type, ext, uploader, created_at, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-      folderId,
-      filename,
-      key,
-      storedSize,
-      contentType,
-      ext,
-      uploader,
-      now
-    );
-    newId = res.lastInsertRowid;
-    await dbRun(c.env.DB, 'UPDATE files SET sort_order = ? WHERE id = ?', newId, newId);
-    await rebuildFolderSizes(c.env.DB);
+    const ancestors = folderId !== null ? await getAncestorFolderIds(c.env.DB, folderId) : [];
+    const results = await dbBatch(c.env.DB, [
+      {
+        sql: `INSERT INTO files (folder_id, name, oss_key, size, mime_type, ext, uploader, created_at, sort_order)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        params: [folderId, filename, key, storedSize, contentType, ext, uploader, now],
+      },
+      ...buildFolderSizeDeltaStatements(ancestors, storedSize),
+    ]);
+    newId = results?.[0]?.meta?.last_row_id;
   } catch (err) {
     await deleteStorageObject(key, c.env).catch((delErr) => {
       logWarn('r2.rollback_delete_failed', c, delErr, { key });
@@ -209,7 +178,7 @@ app.put('/upload', requireAdmin, async (c) => {
       ext,
       uploader,
       created_at: now,
-      sort_order: newId,
+      sort_order: 0,
     },
     201
   );
@@ -419,81 +388,88 @@ const handleRaw = async (c) => {
 app.get('/:id/raw', handleRaw);
 app.get('/:id/raw/:filename', handleRaw);
 
-// 4. 重命名或移动文件
+// 4. 重命名或移动文件（保持既有 oss_key 原地不变：兼容旧语义键与新 UUID 键，零 R2 拷贝、零失联）
 app.patch('/:id', requireAdmin, async (c) => {
   const id = parseInt(c.req.param('id'), 10);
   if (Number.isNaN(id)) return c.json({ error: '无效的文件 ID' }, 400);
 
-  const file = await dbGet(c.env.DB, 'SELECT id, folder_id, name, oss_key, ext FROM files WHERE id = ?', id);
+  const file = await dbGet(c.env.DB, 'SELECT id, folder_id, name, oss_key, ext, size FROM files WHERE id = ?', id);
   if (!file) return c.json({ error: '文件不存在' }, 404);
 
   const body = await c.req.json().catch(() => ({}));
-  const newName = body.name !== undefined ? String(body.name).trim() : file.name;
+  const newName = body.name !== undefined ? String(body.name).trim().normalize('NFC') : file.name;
   const newFolderId = body.folder_id !== undefined
     ? (body.folder_id === null || body.folder_id === 0 ? null : parseInt(body.folder_id, 10))
     : file.folder_id;
 
   if (!newName) return c.json({ error: '文件名不能为空' }, 400);
   if (/[/\\]/.test(newName)) return c.json({ error: '文件名不能包含路径分隔符' }, 400);
-
-  if (newFolderId !== null) {
-    const targetFolder = await dbGet(c.env.DB, 'SELECT id FROM folders WHERE id = ?', newFolderId);
-    if (!targetFolder) return c.json({ error: '目标文件夹不存在' }, 404);
-  }
-
-  // 查重
-  const dup = newFolderId === null
-    ? await dbGet(c.env.DB, 'SELECT id FROM files WHERE folder_id IS NULL AND name = ? AND id != ?', newName, id)
-    : await dbGet(c.env.DB, 'SELECT id FROM files WHERE folder_id = ? AND name = ? AND id != ?', newFolderId, newName, id);
-
-  if (dup) return c.json({ error: '此文件夹中已存在同名文件' }, 409);
-
-  const prefix = c.env.R2_KEY_PREFIX || 'zyxf/';
-  const newKey = await calculateObjectKey(c.env.DB, newFolderId, newName, prefix);
-
-  // 如果 Key 变化，尝试在底层存储执行复制与删除
-  if (newKey !== file.oss_key) {
-    try {
-      await copyStorageObject(file.oss_key, newKey, c.env);
-      await deleteStorageObject(file.oss_key, c.env);
-    } catch (err) {
-      console.warn('存储对象搬迁跳过或失败:', err.message);
-    }
-  }
+  if (Number.isNaN(newFolderId)) return c.json({ error: '无效的目标文件夹 ID' }, 400);
 
   const extMatch = newName.match(/\.([a-zA-Z0-9]+)$/);
-  const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  const ext = extMatch ? normalizeExt(extMatch[1]) : '';
+  if (body.name !== undefined && !isExtAllowed(ext)) {
+    return c.json({ error: '不支持上传该文件类型' }, 400);
+  }
 
-  await dbRun(
-    c.env.DB,
-    'UPDATE files SET name = ?, folder_id = ?, oss_key = ?, ext = ? WHERE id = ?',
-    newName,
-    newFolderId,
-    newKey,
-    ext,
-    id
-  );
-  await rebuildFolderSizes(c.env.DB);
+  const [targetFolder, dup] = await Promise.all([
+    newFolderId !== null ? dbGet(c.env.DB, 'SELECT id FROM folders WHERE id = ?', newFolderId) : Promise.resolve({ id: null }),
+    newFolderId === null
+      ? dbGet(c.env.DB, 'SELECT id FROM files WHERE folder_id IS NULL AND name = ? AND id != ?', newName, id)
+      : dbGet(c.env.DB, 'SELECT id FROM files WHERE folder_id = ? AND name = ? AND id != ?', newFolderId, newName, id),
+  ]);
+
+  if (newFolderId !== null && !targetFolder) return c.json({ error: '目标文件夹不存在' }, 404);
+  if (dup) return c.json({ error: '此文件夹中已存在同名文件' }, 409);
+
+  if (newFolderId !== file.folder_id) {
+    const [oldAncestors, newAncestors] = await Promise.all([
+      file.folder_id !== null ? getAncestorFolderIds(c.env.DB, file.folder_id) : Promise.resolve([]),
+      newFolderId !== null ? getAncestorFolderIds(c.env.DB, newFolderId) : Promise.resolve([]),
+    ]);
+    const { removeIds, addIds } = diffAncestorSets(oldAncestors, newAncestors);
+    await dbBatch(c.env.DB, [
+      ...buildFileSizeDeltaFromQueryStatements(removeIds, id, -1),
+      ...buildFileSizeDeltaFromQueryStatements(addIds, id, 1),
+      {
+        sql: 'UPDATE files SET name = ?, folder_id = ?, ext = ?, mime_type = ? WHERE id = ?',
+        params: [newName, newFolderId, ext, getContentType(ext), id],
+      },
+    ]);
+  } else {
+    await dbRun(
+      c.env.DB,
+      'UPDATE files SET name = ?, ext = ?, mime_type = ? WHERE id = ?',
+      newName,
+      ext,
+      getContentType(ext),
+      id
+    );
+  }
+
   await invalidateLibraryCaches(c);
 
-  return c.json({ id, name: newName, folder_id: newFolderId, oss_key: newKey, ext });
+  return c.json({ id, name: newName, folder_id: newFolderId, oss_key: file.oss_key, ext });
 });
 
-// 5. 删除文件
+// 5. 删除文件（同一事务中扣减祖先 folder_sizes）
 app.delete('/:id', requireAdmin, async (c) => {
   const id = parseInt(c.req.param('id'), 10);
   if (Number.isNaN(id)) return c.json({ error: '无效的文件 ID' }, 400);
 
-  const file = await dbGet(c.env.DB, 'SELECT id, oss_key FROM files WHERE id = ?', id);
+  const file = await dbGet(c.env.DB, 'SELECT id, folder_id, oss_key FROM files WHERE id = ?', id);
   if (!file) return c.json({ error: '文件不存在' }, 404);
 
-  // 从存储中删除
+  const ancestors = file.folder_id !== null ? await getAncestorFolderIds(c.env.DB, file.folder_id) : [];
+
+  // 先删除 R2 对象，再在单事务中用子查询原子扣减祖先目录大小并删除文件行
   await deleteStorageObject(file.oss_key, c.env).catch((delErr) => {
     logWarn('r2.delete_failed', c, delErr, { key: file.oss_key });
   });
-  // 从数据库中删除
-  await dbRun(c.env.DB, 'DELETE FROM files WHERE id = ?', id);
-  await rebuildFolderSizes(c.env.DB);
+  await dbBatch(c.env.DB, [
+    ...buildFileSizeDeltaFromQueryStatements(ancestors, id, -1),
+    { sql: 'DELETE FROM files WHERE id = ?', params: [id] },
+  ]);
   await invalidateLibraryCaches(c);
 
   return c.json({ ok: true, removed: id });

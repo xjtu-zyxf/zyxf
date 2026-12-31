@@ -3,7 +3,13 @@ import { dbAll, dbGet, dbRun, dbBatch } from '../db.js';
 import { requireAdmin } from '../auth.js';
 import { readEdgeCache, respondWithEdgeCache, invalidateLibraryCaches } from '../cache.js';
 import { TREE_CACHE_TTL_SEC } from '../constants.js';
-import { rebuildFolderSizes } from '../folderSizes.js';
+import {
+  buildFolderSizeDeltaFromSubtreeStatements,
+  diffAncestorSets,
+  getAncestorFolderIds,
+} from '../folderSizes.js';
+import { deleteStorageObjects } from '../storage.js';
+import { logWarn } from '../logger.js';
 
 const app = new Hono();
 
@@ -12,8 +18,10 @@ app.get('/tree', async (c) => {
   const cached = await readEdgeCache(c, '/api/folders/tree');
   if (cached) return cached;
 
-  const folders = await dbAll(c.env.DB, 'SELECT id, name, parent_id, sort_order FROM folders');
-  const files = await dbAll(c.env.DB, 'SELECT id, name, ext, size, folder_id, sort_order FROM files');
+  const [folders, files] = await Promise.all([
+    dbAll(c.env.DB, 'SELECT id, name, parent_id, sort_order FROM folders'),
+    dbAll(c.env.DB, 'SELECT id, name, ext, size, folder_id, sort_order FROM files'),
+  ]);
 
   const cellCompare = (a, b) => {
     const soA = typeof a.sort_order === 'number' ? a.sort_order : 0;
@@ -68,19 +76,27 @@ export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw
   const breadcrumbs = [];
 
   if (folderId !== null) {
-    folder = await dbGet(db, 'SELECT id, name, parent_id, sort_order FROM folders WHERE id = ?', folderId);
-    if (!folder) return null;
-
-    // 向上追溯面包屑
-    let curr = folder;
-    const visited = new Set();
-    while (curr && !visited.has(curr.id)) {
-      visited.add(curr.id);
-      breadcrumbs.unshift({ id: curr.id, name: curr.name });
-      if (curr.parent_id) {
-        curr = await dbGet(db, 'SELECT id, name, parent_id FROM folders WHERE id = ?', curr.parent_id);
-      } else {
-        break;
+    // 单条递归查询同时取目标目录与完整祖先面包屑，避免深目录串行 N+1 往返。
+    const chainRows = await dbAll(
+      db,
+      `WITH RECURSIVE anc(id, name, parent_id, sort_order, depth) AS (
+         SELECT id, name, parent_id, sort_order, 0 FROM folders WHERE id = ?
+         UNION ALL
+         SELECT f.id, f.name, f.parent_id, f.sort_order, anc.depth + 1
+         FROM folders f
+         JOIN anc ON f.id = anc.parent_id
+         WHERE anc.depth < 64
+       )
+       SELECT id, name, parent_id, sort_order, depth FROM anc ORDER BY depth DESC`,
+      folderId
+    );
+    if (!chainRows.length) return null;
+    folder = chainRows[chainRows.length - 1];
+    const seen = new Set();
+    for (const row of chainRows) {
+      if (!seen.has(row.id)) {
+        seen.add(row.id);
+        breadcrumbs.push({ id: row.id, name: row.name });
       }
     }
   }
@@ -109,16 +125,24 @@ export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw
   const fileClause = folderId === null ? 'folder_id IS NULL' : 'folder_id = ?';
   const queryArgs = folderId === null ? [] : [folderId];
 
-  const folders = (await dbAll(
-    db,
-    `SELECT f.id, f.name, f.parent_id, f.sort_order, f.created_at, COALESCE(fs.size, 0) AS size
-     FROM folders f
-     LEFT JOIN folder_sizes fs ON fs.folder_id = f.id
-     WHERE ${parentClause}
-     ORDER BY ${folderOrderSql}`,
-    ...queryArgs
-  )).map((f) => ({ ...f, type: 'folder' }));
+  const [folderRows, fileRows] = await Promise.all([
+    dbAll(
+      db,
+      `SELECT f.id, f.name, f.parent_id, f.sort_order, f.created_at, COALESCE(fs.size, 0) AS size
+       FROM folders f
+       LEFT JOIN folder_sizes fs ON fs.folder_id = f.id
+       WHERE ${parentClause}
+       ORDER BY ${folderOrderSql}`,
+      ...queryArgs
+    ),
+    dbAll(
+      db,
+      `SELECT id, folder_id, name, oss_key, size, mime_type, ext, uploader, created_at, sort_order FROM files WHERE ${fileClause} ORDER BY ${fileOrderSql}`,
+      ...queryArgs
+    ),
+  ]);
 
+  const folders = folderRows.map((f) => ({ ...f, type: 'folder' }));
   if (isSizeSort) {
     folders.sort((a, b) => {
       const diff = a.size - b.size;
@@ -126,12 +150,7 @@ export async function loadFolderContents(db, folderId, sort = 'manual', orderRaw
       return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
     });
   }
-
-  const files = (await dbAll(
-    db,
-    `SELECT id, folder_id, name, oss_key, size, mime_type, ext, uploader, created_at, sort_order FROM files WHERE ${fileClause} ORDER BY ${fileOrderSql}`,
-    ...queryArgs
-  )).map((f) => ({ ...f, type: 'file' }));
+  const files = fileRows.map((f) => ({ ...f, type: 'file' }));
 
   return {
     folder: folder
@@ -162,9 +181,13 @@ app.get('/:id/contents', async (c) => {
 
   const sort = c.req.query('sort') || 'manual';
   const order = c.req.query('order') || 'asc';
+  const cachePath = `/api/folders/${folderId ?? 0}/contents?sort=${encodeURIComponent(sort)}&order=${encodeURIComponent(order)}`;
+  const cached = await readEdgeCache(c, cachePath);
+  if (cached) return cached;
+
   const payload = await loadFolderContents(c.env.DB, folderId, sort, order);
   if (!payload) return c.json({ error: '文件夹不存在' }, 404);
-  return c.json(payload);
+  return respondWithEdgeCache(c, cachePath, payload, TREE_CACHE_TTL_SEC);
 });
 
 // 创建文件夹
@@ -176,16 +199,14 @@ app.post('/', requireAdmin, async (c) => {
   if (!name) return c.json({ error: '文件夹名称不能为空' }, 400);
   if (/[/\\]/.test(name)) return c.json({ error: '文件夹名称不能包含路径分隔符' }, 400);
 
-  if (parentId !== null) {
-    const parent = await dbGet(c.env.DB, 'SELECT id FROM folders WHERE id = ?', parentId);
-    if (!parent) return c.json({ error: '父级文件夹不存在' }, 404);
-  }
+  const [parent, dup] = await Promise.all([
+    parentId !== null ? dbGet(c.env.DB, 'SELECT id FROM folders WHERE id = ?', parentId) : Promise.resolve({ id: null }),
+    parentId === null
+      ? dbGet(c.env.DB, 'SELECT id FROM folders WHERE parent_id IS NULL AND name = ?', name)
+      : dbGet(c.env.DB, 'SELECT id FROM folders WHERE parent_id = ? AND name = ?', parentId, name),
+  ]);
 
-  // 查重
-  const dup = parentId === null
-    ? await dbGet(c.env.DB, 'SELECT id FROM folders WHERE parent_id IS NULL AND name = ?', name)
-    : await dbGet(c.env.DB, 'SELECT id FROM folders WHERE parent_id = ? AND name = ?', parentId, name);
-
+  if (parentId !== null && !parent) return c.json({ error: '父级文件夹不存在' }, 404);
   if (dup) return c.json({ error: '同级目录下已存在同名文件夹' }, 409);
 
   const now = Date.now();
@@ -198,14 +219,13 @@ app.post('/', requireAdmin, async (c) => {
   );
 
   const newId = res.lastInsertRowid;
-  await dbRun(c.env.DB, 'UPDATE folders SET sort_order = ? WHERE id = ?', newId, newId);
-  await rebuildFolderSizes(c.env.DB);
+  await dbRun(c.env.DB, 'INSERT OR IGNORE INTO folder_sizes (folder_id, size) VALUES (?, 0)', newId);
   await invalidateLibraryCaches(c);
 
-  return c.json({ id: newId, name, parent_id: parentId, created_at: now, sort_order: newId }, 201);
+  return c.json({ id: newId, name, parent_id: parentId, created_at: now, sort_order: 0 }, 201);
 });
 
-// 重命名或移动文件夹
+// 重命名或移动文件夹（R2 对象键不可变，移动文件夹零 R2 拷贝）
 app.patch('/:id', requireAdmin, async (c) => {
   const id = parseInt(c.req.param('id'), 10);
   if (Number.isNaN(id)) return c.json({ error: '无效的文件夹 ID' }, 400);
@@ -222,18 +242,16 @@ app.patch('/:id', requireAdmin, async (c) => {
   if (!newName) return c.json({ error: '名称不能为空' }, 400);
   if (/[/\\]/.test(newName)) return c.json({ error: '文件夹名称不能包含路径分隔符' }, 400);
 
-  // 防环检测
-  if (newParentId === id) return c.json({ error: '不能将文件夹移动到自己内部' }, 400);
-  if (newParentId !== null) {
-    let check = await dbGet(c.env.DB, 'SELECT id, parent_id FROM folders WHERE id = ?', newParentId);
-    if (!check) return c.json({ error: '目标父文件夹不存在' }, 404);
-    while (check) {
-      if (check.id === id) return c.json({ error: '不能将文件夹移动到其子文件夹中' }, 400);
-      if (check.parent_id) {
-        check = await dbGet(c.env.DB, 'SELECT id, parent_id FROM folders WHERE id = ?', check.parent_id);
-      } else {
-        break;
-      }
+  const parentChanged = newParentId !== folder.parent_id;
+
+  // 防环检测（仅在变更父目录时执行，单条递归查询）
+  let newAncestors = [];
+  if (parentChanged) {
+    if (newParentId === id) return c.json({ error: '不能将文件夹移动到自己内部' }, 400);
+    if (newParentId !== null) {
+      newAncestors = await getAncestorFolderIds(c.env.DB, newParentId);
+      if (!newAncestors.length) return c.json({ error: '目标父文件夹不存在' }, 404);
+      if (newAncestors.includes(id)) return c.json({ error: '不能将文件夹移动到其子文件夹中' }, 400);
     }
   }
 
@@ -244,8 +262,18 @@ app.patch('/:id', requireAdmin, async (c) => {
 
   if (dup) return c.json({ error: '同级目录下已存在同名文件夹' }, 409);
 
-  await dbRun(c.env.DB, 'UPDATE folders SET name = ?, parent_id = ? WHERE id = ?', newName, newParentId, id);
-  await rebuildFolderSizes(c.env.DB);
+  if (parentChanged) {
+    const oldAncestors = folder.parent_id !== null ? await getAncestorFolderIds(c.env.DB, folder.parent_id) : [];
+    const { removeIds, addIds } = diffAncestorSets(oldAncestors, newAncestors);
+    await dbBatch(c.env.DB, [
+      ...buildFolderSizeDeltaFromSubtreeStatements(removeIds, id, -1),
+      ...buildFolderSizeDeltaFromSubtreeStatements(addIds, id, 1),
+      { sql: 'UPDATE folders SET name = ?, parent_id = ? WHERE id = ?', params: [newName, newParentId, id] },
+    ]);
+  } else {
+    await dbRun(c.env.DB, 'UPDATE folders SET name = ? WHERE id = ?', newName, id);
+  }
+
   await invalidateLibraryCaches(c);
 
   return c.json({ id, name: newName, parent_id: newParentId });
@@ -275,17 +303,40 @@ app.post('/reorder', requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
-// 删除文件夹
+// 删除文件夹（同时清理子树下所有 R2 存储对象，并在同一事务中扣减祖先 folder_sizes）
 app.delete('/:id', requireAdmin, async (c) => {
   const id = parseInt(c.req.param('id'), 10);
   if (Number.isNaN(id)) return c.json({ error: '无效的文件夹 ID' }, 400);
 
-  const folder = await dbGet(c.env.DB, 'SELECT id, name FROM folders WHERE id = ?', id);
+  const folder = await dbGet(c.env.DB, 'SELECT id, name, parent_id FROM folders WHERE id = ?', id);
   if (!folder) return c.json({ error: '文件夹不存在' }, 404);
 
-  // 级联删除由数据库外键约束或手动级联处理
-  await dbRun(c.env.DB, 'DELETE FROM folders WHERE id = ?', id);
-  await rebuildFolderSizes(c.env.DB);
+  const [descendantFiles, parentAncestors] = await Promise.all([
+    dbAll(
+      c.env.DB,
+      `WITH RECURSIVE sub(id) AS (
+         SELECT id FROM folders WHERE id = ?
+         UNION ALL
+         SELECT f.id FROM folders f JOIN sub s ON f.parent_id = s.id
+       )
+       SELECT oss_key FROM files WHERE folder_id IN (SELECT id FROM sub)`,
+      id
+    ),
+    folder.parent_id !== null ? getAncestorFolderIds(c.env.DB, folder.parent_id) : Promise.resolve([]),
+  ]);
+
+  const keysToDelete = descendantFiles.map((row) => row.oss_key).filter(Boolean);
+  if (keysToDelete.length > 0) {
+    await deleteStorageObjects(keysToDelete, c.env).catch((delErr) => {
+      logWarn('r2.folder_delete_failed', c, delErr, { folder_id: id, count: keysToDelete.length });
+    });
+  }
+
+  // 先按持久化子树大小扣减父祖先链，再删除文件夹（子目录与子 folder_sizes 随外键级联删除）
+  await dbBatch(c.env.DB, [
+    ...buildFolderSizeDeltaFromSubtreeStatements(parentAncestors, id, -1),
+    { sql: 'DELETE FROM folders WHERE id = ?', params: [id] },
+  ]);
   await invalidateLibraryCaches(c);
 
   return c.json({ ok: true, removed: id });

@@ -92,17 +92,14 @@ async function handleSsrFolderPage(c, rawFolderId) {
   }
 
   const indexReq = new Request(new URL('/index.html', c.req.url), { method: 'GET' });
-  const rootCachePath = '/api/folders/0/contents?sort=manual&order=asc';
+  const cachePath = `/api/folders/${folderId}/contents?sort=manual&order=asc`;
 
   const loadData = async () => {
-    if (folderId === 0) {
-      const cached = await readEdgeJson(c, rootCachePath);
-      if (cached) return cached;
-      const fresh = await loadFolderContents(c.env.DB, null, 'manual', 'asc');
-      if (fresh) await writeEdgeJson(c, rootCachePath, fresh, TREE_CACHE_TTL_SEC);
-      return fresh;
-    }
-    return loadFolderContents(c.env.DB, folderId, 'manual', 'asc');
+    const cached = await readEdgeJson(c, cachePath);
+    if (cached) return cached;
+    const fresh = await loadFolderContents(c.env.DB, folderId === 0 ? null : folderId, 'manual', 'asc');
+    if (fresh) await writeEdgeJson(c, cachePath, fresh, TREE_CACHE_TTL_SEC);
+    return fresh;
   };
 
   try {
@@ -143,7 +140,8 @@ app.notFound(async (c) => {
 app.onError((err, c) => {
   logError('unhandled', c, err);
   const status = typeof err.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
-  return c.json({ error: err.message || '内部服务器错误', requestId: c.get('requestId') || null }, status);
+  const message = status < 500 ? (err.message || '请求错误') : '内部服务器错误';
+  return c.json({ error: message, requestId: c.get('requestId') || null }, status);
 });
 
 export async function scheduled(event, env) {
