@@ -181,12 +181,12 @@ describe('App', () => {
     expect(toggle.parentElement.style.transitionTimingFunction).toBe(ease);
 
     // 收起后浮出的展开按钮（轨道内的那个同 aria-label，用 fixed 定位的那个区分）
-    // 用 fixed + top-[13px] 认它，别认 left-*：横向位置调过几次（18 → 2），
+    // 用 fixed + top-[14px] 认它，别认 left-*：横向位置调过几次（18 → 2），
     // 认死坐标会让「按钮挪个位置」这种纯样式改动打挂这条过渡断言。
     fireEvent.click(toggle);
     const expand = screen
       .getAllByRole('button', { name: '展开侧边栏' })
-      .find((b) => b.className.includes('fixed') && b.className.includes('top-[13px]'));
+      .find((b) => b.className.includes('fixed') && b.className.includes('top-[14px]'));
     expect(expand).toBeTruthy();
     // 浮动按钮的过渡是刻意偏置的，三处数值都是「防闪动」调出来的（见 DESIGN.md §6）：
     //   - transitionProperty 只留 opacity：初始值 all 会把 left 也带上过渡，悬停时按钮横向漂移

@@ -21,9 +21,9 @@
 
 .staggered-menu-header {
   position: absolute;
-  /* top:5px keeps the 30px toggle pinned near the top on every breakpoint —
-     the small-screen layout, used uniformly across widths. */
-  top: 5px;
+  /* top:4px + height:48px keeps the 34px toggle centered at y=28px across
+     every breakpoint — aligned with brand row, SearchBar, PageTitle and sidebar toggle. */
+  top: 4px;
   left: 0;
   width: 100%;
   height: 48px;
@@ -116,13 +116,13 @@
 
 /* ---- GitHub Star 按钮（wrapper 锚定，gsap 驱动从开关下方流出/流回）----
    终位 left = 100% - 面板宽 + 2em，与面板条目（资料库…）左缘同源对齐
-   （面板宽引用 --sm-panel-w，断点变化自动同步）；top 12px 与开关垂直持平。
+   （面板宽引用 --sm-panel-w，断点变化自动同步）；top 11px 与开关垂直持平（中心 28px）。
    关闭态 opacity 0 + pointer-events none + tabIndex -1（组件按 active 切换）；
    打开时 gsap 时间线驱动 x + opacity 从开关按钮下方流出，关闭时流回。
    z-index 15：面板(10) 之上、header(20) 之下——滑出起点藏在开关后面。 */
 .sm-gh-star {
   position: absolute;
-  top: 12px;
+  top: 11px;
   left: calc(100% - var(--sm-panel-w) + 2em); /* 2em = 面板内边距（自身继承 16px 字号） */
   z-index: 15;
   display: inline-flex;

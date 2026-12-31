@@ -292,7 +292,7 @@ export default function App() {
           }`}
           style={SIDEBAR_TRANSITION}
         >
-          {/* 34px-high row keeps the brand aligned with the middle toolbar (41px center). */}
+          {/* 34px-high row keeps the brand aligned with the middle toolbar and menu toggle (28px center). */}
           <div className="flex h-[34px] items-center justify-between gap-2">
             {brand}
             <span
@@ -330,7 +330,7 @@ export default function App() {
           title={t('app.expandSidebar')}
           aria-hidden={sidebarOpen}
           tabIndex={sidebarOpen ? -1 : 0}
-          className={`fixed left-[2px] top-[13px] z-sticky hidden lg:flex h-7 w-7 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink ${
+          className={`fixed left-[2px] top-[14px] z-sticky hidden lg:flex h-7 w-7 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink ${
             sidebarOpen ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'
           }`}
           style={{
@@ -350,7 +350,7 @@ export default function App() {
           // 品牌行同一水平线；登录注册页走自己的版式，用下面那档内边距。
           isDashboard || isDisclosure || isAbout || isAdminPage
             ? 'px-4 pt-[11px] pb-6'
-            : 'px-3 pt-4 pb-2 sm:px-4 sm:pt-[10.5px] sm:pb-2'
+            : 'px-3 pt-4 pb-2 sm:px-4 sm:pt-[11px] sm:pb-2'
         } ${mainLayout}`}
         // 中列 padding 与左栏轨道同步成 320ms（BUG-94 补充），且只在手动开合窗口内挂
         // transition-property:padding——绝不能只给 transitionDuration：property 的初始值
